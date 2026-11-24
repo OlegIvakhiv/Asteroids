@@ -14,7 +14,8 @@ enum class GameState {
     Paused,
     GameOver,
     Tutorial,
-    Refit
+    Refit,
+    Inventory   ///< The inventory / equip screen: the run is paused under it
 };
 
 /**

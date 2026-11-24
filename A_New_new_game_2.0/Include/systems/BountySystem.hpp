@@ -9,14 +9,19 @@
  *            EntityManager::bountyHeat; heat bleeds off slowly (decay/s).
  *   CONTRACT past `trigger` heat, each further kill may (chance) put a price
  *            on your head -- never twice within `cooldown` s of the last
- *            hunt ending.
+ *            hunt ending, and never in a level's first `first_cooldown` s.
+ *   GRACE    the FIRST level is for gearing up: for its first
+ *            `first_level_grace` s the chance is only `first_level_chance`.
+ *   HOLD     while you are fighting a POI's guards (one of them in COMBAT
+ *            within `poi_hold_range`), the hunters wait: the countdown holds
+ *            until the post is cleared or you leave it.
  *   WARNING  "BOUNTY ON YOUR HEAD // HUNTERS INBOUND" and a countdown
  *            (`warn_time`): time to finish the fight, run, or get ready.
  *   HUNTERS  one party, spawned off-screen round you, linked (they fight as
  *            one) and in COMBAT on arrival: they know where you are, that is
  *            the contract. The HUD counts them down; kill them all and the
  *            hunt is over (heat halves).
- *   RANK     which party comes is your record: sectors cleared, scrap ever
+ *   RANK     which party comes is your record: levels cleared, scrap ever
  *            picked up, ships killed (`rank = { ... }`). Each tier has a
  *            `min_rank`; the best one you qualify for comes most of the time,
  *            one tier lower the rest (`step_down`).
@@ -24,7 +29,7 @@
  * Tuning: `bounty = { ... }` in enemy.lua.
  *
  * @author Oleg Ivakhiv
- * @version 1.0
+ * @version 1.1 -- first-level grace, the POI hold, slower rank
  */
 
 #pragma once
@@ -49,7 +54,7 @@ public:
         m_window = ctx.drawTarget();
         m_playerEntityId = ctx.playerEntityId;
         m_state = State::Idle;
-        m_cooldown = cfg("first_cooldown", 60.f);
+        m_cooldown = cfg("first_cooldown", 180.f);
         m_hunters.clear();
         m_lastKills = m_em ? m_em->runKills : 0;
         m_time = 0.f;
@@ -75,11 +80,16 @@ public:
             return;
         }
 
+        m_hold = fightingPost(m_em->transforms[pi].position);
+
         switch (m_state) {
-        case State::Idle:
+        case State::Idle: {
             m_cooldown -= dt;
-            if (newKill && m_cooldown <= 0.f && m_em->bountyHeat >= cfg("trigger", 10.f)
-                && (rand() % 1000) < static_cast<int>(cfg("chance", 0.5f) * 1000.f)) {
+            // The first level is for gearing up: a contract is rare there early on.
+            const bool grace = m_level->level.index == 0 && m_time < cfg("first_level_grace", 900.f);
+            const float chance = grace ? cfg("first_level_chance", 0.03f) : cfg("chance", 0.25f);
+            if (newKill && m_cooldown <= 0.f && m_em->bountyHeat >= cfg("trigger", 25.f)
+                && (rand() % 1000) < static_cast<int>(chance * 1000.f)) {
                 m_tier = pickTier();
                 if (m_tier >= 0) {
                     m_state = State::Warning;
@@ -88,8 +98,11 @@ public:
                 }
             }
             break;
+        }
         case State::Warning:
-            m_timer -= dt;
+            // Busy with a post's guards: they wait until it is cleared or you leave.
+            if (m_hold) m_timer = std::max(m_timer, 3.f);
+            else m_timer -= dt;
             if (m_timer <= 0.f) {
                 spawnParty(m_em->transforms[pi].position);
                 m_state = m_hunters.empty() ? State::Idle : State::Hunt;
@@ -102,7 +115,7 @@ public:
             m_alive = alive;
             if (alive == 0) {
                 m_state = State::Idle;
-                m_cooldown = cfg("cooldown", 120.f);
+                m_cooldown = cfg("cooldown", 300.f);
                 m_em->bountyHeat *= 0.5f;
                 m_hunters.clear();
                 m_doneT = 3.f;
@@ -121,7 +134,8 @@ public:
         if (m_state == State::Warning) {
             const float pulse = 0.6f + 0.4f * std::sin(m_time * 8.f);
             centred("BOUNTY ON YOUR HEAD", cx, y, 18, sf::Color(255, 70, 60, static_cast<uint8_t>(255 * pulse)));
-            centred(upper(m_tierName) + "  //  HUNTERS INBOUND  " + std::to_string(static_cast<int>(std::ceil(m_timer))) + "s",
+            centred(upper(m_tierName) + (m_hold ? std::string("  //  HUNTERS WAIT FOR THE POST TO FALL")
+                : "  //  HUNTERS INBOUND  " + std::to_string(static_cast<int>(std::ceil(m_timer))) + "s"),
                 cx, y + 28.f, 12, sf::Color(255, 190, 170));
         }
         else if (m_state == State::Hunt)
@@ -140,12 +154,27 @@ private:
         return t ? (*t)[k].get_or(d) : d;
     }
 
+    /// Fighting a POI's guards right now? A guard (leashed to its post) in
+    /// COMBAT close to you.
+    bool fightingPost(sf::Vector2f pp) const {
+        const float r = cfg("poi_hold_range", 2500.f);
+        for (size_t i = 0; i < m_em->enemies.size() && i < m_em->physics.size() && i < m_em->transforms.size(); ++i) {
+            const EnemyComponent& ec = m_em->enemies[i];
+            if (ec.guardLeash <= 0.f || ec.visualState != EnemyState::COMBAT) continue;
+            const BodyUserData* ud = bodyUD(m_em->physics[i].bodyId);
+            if (!ud || ud->type != BodyType::Enemy) continue;
+            const sf::Vector2f d = m_em->transforms[i].position - pp;
+            if (d.x * d.x + d.y * d.y < r * r) return true;
+        }
+        return false;
+    }
+
     /// The player's record, as a single number.
     float rank() const {
         sol::optional<sol::table> r = (*m_lua)["bounty"]["rank"].get<sol::optional<sol::table>>();
-        const float perLevel = r ? (*r)["per_sector"].get_or(1.f) : 1.f;
-        const float perScrap = r ? (*r)["per_scrap"].get_or(1.f / 150.f) : 1.f / 150.f;
-        const float perKill = r ? (*r)["per_kill"].get_or(1.f / 12.f) : 1.f / 12.f;
+        const float perLevel = r ? (*r)["per_sector"].get_or(2.f) : 2.f;
+        const float perScrap = r ? (*r)["per_scrap"].get_or(1.f / 500.f) : 1.f / 500.f;
+        const float perKill = r ? (*r)["per_kill"].get_or(1.f / 40.f) : 1.f / 40.f;
         const int sectors = m_level->level.index;   // cleared before this one
         return sectors * perLevel + m_em->runScrap * perScrap + m_em->runKills * perKill;
     }
@@ -213,6 +242,7 @@ private:
     State m_state = State::Idle;
     float m_timer = 0.f, m_cooldown = 0.f, m_time = 0.f, m_doneT = 0.f;
     int   m_tier = -1, m_alive = 0, m_lastKills = 0;
+    bool  m_hold = false;
     std::string m_tierName;
     std::vector<uint32_t> m_hunters;
 };

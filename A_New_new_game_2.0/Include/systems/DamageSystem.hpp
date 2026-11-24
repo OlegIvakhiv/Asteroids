@@ -190,6 +190,7 @@ public:
 
         // Class feel for this frame: armour, shoulder bash, ramming.
         m_feel = ship::classFeelFor(*m_lua, m_em->players[playerIdx].kit);
+        m_gear = m_em->players[playerIdx].gear;   // 6.4: fitted gear
         if (m_em->healths[playerIdx].cheapInvulTimer > 0)
             m_em->healths[playerIdx].cheapInvulTimer -= dt;
         if (m_em->players[playerIdx].dodgeVerdictFlash > 0.f)
@@ -616,7 +617,7 @@ public:
                                 // ---- A parry-reflect should be a PUNISH ----
                                 // Enemy HP is 250, so ~100 makes this a 3-shot
                                 // kill (2 if you also land anything else).
-                                nb.damage = wcfg("reflect_damage", 100.f);
+                                nb.damage = wcfg("reflect_damage", 100.f) * m_gear.parryReflectMul;
                                 nb.knockback = wcfg("reflect_knockback", 700.f);
                                 nb.stunOnHit = wcfg("reflect_stun", 0.9f);
                                 nb.lifetime = wcfg("reflect_lifetime", 3.0f);
@@ -675,7 +676,7 @@ public:
                         m_em->sfx("player.ram.rock", op);
                         continue;
                     }
-                    const float dealt = m_feel.ramBaseDamage + over * m_feel.ramDamagePerSpeed;
+                    const float dealt = (m_feel.ramBaseDamage + over * m_feel.ramDamagePerSpeed) * m_gear.meleeMul;
                     if (tier == 1) {
                         m_em->healths[otherIdx].currentHp -= dealt * 2.f;   // medium rocks crack
                         m_em->sfx("player.ram.rock", op, 1.f, 0.85f);       // heavier: it does not just vanish
@@ -871,7 +872,7 @@ public:
                                 default: tierMult = wcfg("kinetic_tier_small", 0.38f); break;
                                 }
 
-                                const float dmg = base * tierMult * speedF;
+                                const float dmg = base * tierMult * speedF * m_gear.kineticMul;
                                 m_em->healths[enIdx].currentHp -= dmg;
                                 m_em->enemies[enIdx].hitFlashTimer = 0.22f;
                                 m_em->enemies[enIdx].provoke();   // parried or rift-hijacked: the player threw it
@@ -977,6 +978,15 @@ public:
                     // survives only as the size tag parry and Rift read.
                     dropScrap(i, rollScrap(m_em->healths[i].scrapMin, m_em->healths[i].scrapMax));
                     dropExtras(i, m_em->healths[i].kitChance, m_em->healths[i].beaconChance);
+                    if (m_em->healths[i].itemChance > 0.f) {   // gear: LootSystem rolls it
+                        EntityManager::LootRequest rq;
+                        rq.pos = deathPos;
+                        rq.chance = m_em->healths[i].itemChance;
+                        rq.count = m_em->healths[i].itemCount;
+                        rq.minTier = m_em->healths[i].itemMinTier;
+                        if (m_em->healths[i].itemFaction == 1) rq.faction = "RAKSHARI";
+                        m_em->lootRequests.push_back(rq);
+                    }
                     sfxFieldBreak(i, deathPos);
                     bool isExplosive = m_em->healths[i].isExplosive;
 
@@ -1088,6 +1098,18 @@ public:
                         float beacon = 0.10f;
                         if (m_registry) beacon = m_registry->resolve(ec.archetype).config["beacon_drop"].get_or(0.10f);
                         dropExtras(i, ec.lootKitChance, std::min(1.f, beacon + ec.lootBeaconChance));
+                        // Gear: LootSystem rolls it from items.lua loot.sources[key].
+                        if (m_registry) if (const auto* kd = m_registry->byId(ec.archetype)) {
+                            EntityManager::LootRequest rq;
+                            rq.pos = deathPos;
+                            if (b2Body_IsValid(m_em->physics[i].bodyId)) {
+                                const b2Vec2 v = b2Body_GetLinearVelocity(m_em->physics[i].bodyId);
+                                rq.vel = { v.x * SCALE, v.y * SCALE };
+                            }
+                            rq.source = kd->key;
+                            rq.carrier = ec.lootKitChance > 0.f;
+                            m_em->lootRequests.push_back(rq);
+                        }
                     }
                     else m_em->spawnShockRing(deathPos, 8.f, 90.f, 0.30f,
                         sf::Color(214, 172, 92), 4.f, 240.f);
@@ -1172,6 +1194,7 @@ private:
     }
 
     ship::ClassFeel m_feel;   ///< This frame's class feel for the player
+    GearMods m_gear;          ///< This frame's fitted-gear modifiers (6.4)
 
     /// Lua `visuals` table, cached per config epoch (see LuaConfig.hpp).
     luacfg::Table m_cfgVisuals{ "visuals" };
@@ -1278,7 +1301,8 @@ private:
             ec.ramCooldown = std::max(ec.ramCooldown, acfg(enIdx, "ram_cooldown", 15.f));
         }
 
-        m_em->healths[enIdx].currentHp -= m_feel.shoulderDamage * (breaksCharge ? m_feel.shoulderCounter : 1.f);
+        m_em->healths[enIdx].currentHp -= m_feel.shoulderDamage * (breaksCharge ? m_feel.shoulderCounter : 1.f)
+            * m_gear.meleeMul;
         ec.hitFlashTimer = 0.25f;
         ec.timesHit += 2;
         ec.provoke();
@@ -1556,7 +1580,7 @@ private:
         if (len > 0.01f) away /= len;
 
         float stunDuration = (*m_lua)["parry_stun_duration"].get_or(1.5f);
-        float reflectDamage = (*m_lua)["parry_reflect_damage"].get_or(50.f);
+        float reflectDamage = (*m_lua)["parry_reflect_damage"].get_or(50.f) * m_gear.parryReflectMul;
 
         // ---- Stun resistance, separate from stagger resistance ----
         const float stunResist = std::clamp(acfg(otherIdx, "stun_resist", 0.f), 0.f, 1.f);

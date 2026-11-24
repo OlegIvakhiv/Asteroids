@@ -233,7 +233,7 @@ private:
         // Class window: a light ship overheats more often, so its vent is
         // easier to catch; a heavy overheats rarely and has to earn it.
         // Clamped so the good zone can never outgrow the target margin.
-        const float win = ship::classFeelFor(*m_lua, ps.kit).qteWindow;
+        const float win = ship::classFeelFor(*m_lua, ps.kit).qteWindow * ps.gear.ventWindowMul;   // + Heat Sink rigs
         ps.qteGoodHalf = std::min(0.20f, cfg("qte_good_half", 0.105f) * win);
         ps.qtePerfectHalf = std::min(ps.qteGoodHalf * 0.6f, cfg("qte_perfect_half", 0.035f) * win);
 
@@ -260,7 +260,7 @@ private:
             ps.weaponHeat = 0.f;
             ps.weaponOverheated = false;
             ps.heatCoolDelay = 0.f;
-            ps.overdriveTimer = cfg("overdrive_duration", 4.0f);
+            ps.overdriveTimer = cfg("overdrive_duration", 4.0f) + std::max(0.f, ps.gear.overdriveAdd);
             ps.qteStreak++;
 
             m_em->spawnScreenFlash(sf::Color(255, 190, 70), 0.22f, 90.f);

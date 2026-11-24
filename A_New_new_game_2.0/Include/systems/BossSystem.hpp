@@ -179,7 +179,7 @@ public:
             for (const auto& g : m_ghosts) {
                 const float u = std::clamp(g.life / g.maxLife, 0.f, 1.f);
                 const sf::Color col = g.ram ? sf::Color(255, 235, 200, static_cast<uint8_t>(110 * u))
-                    : sf::Color(255, 110, 50, static_cast<uint8_t>(80 * u));
+                                            : sf::Color(255, 110, 50, static_cast<uint8_t>(80 * u));
                 const float r = g.rot * 0.0174533f, cs = std::cos(r), sn = std::sin(r);
                 sf::VertexArray va(sf::PrimitiveType::Triangles, m_def->visualTris.size());
                 for (size_t k = 0; k < m_def->visualTris.size(); ++k) {
@@ -576,7 +576,7 @@ private:
         const float pulse = 0.5f + 0.5f * std::sin(m_time * (5.f + 12.f * charge));
         const auto tri = [&](float s) {
             return std::array<sf::Vector2f, 3>{ c0 + sf::Vector2f(0.f, -s), c0 + sf::Vector2f(s * 0.95f, s * 0.70f), c0 + sf::Vector2f(-s * 0.95f, s * 0.70f) };
-            };
+        };
         const auto g = tri(sz * 1.45f);
         const sf::Color gc(255, 120, 80, static_cast<uint8_t>((locked ? 150.f : 50.f + 90.f * charge) * (0.4f + 0.6f * pulse)));
         for (int k = 0; k < 3; ++k) line(g[k], g[(k + 1) % 3], 1.6f, gc);
@@ -1186,17 +1186,17 @@ private:
             sh.setPoint(0, { 0.f, -26.f }); sh.setPoint(1, { 4.5f, 0.f }); sh.setPoint(2, { 0.f, 26.f }); sh.setPoint(3, { -4.5f, 0.f });
             sh.setFillColor(sf::Color(255, 236, 214));
             sh.setOutlineThickness(2.2f);
-            sh.setOutlineColor(sf::Color(255, 70, 50, 235));
+            sh.setOutlineColor(sf::Color(150, 50, 30, 235));
             bl.trail = 1;
+            bl.molten = 0;
         }
-        else if (look == 2) {     // pellet
-            sh.setPoint(0, { 0.f, -7.f }); sh.setPoint(1, { 2.4f, 0.f }); sh.setPoint(2, { 0.f, 7.f }); sh.setPoint(3, { -2.4f, 0.f });
-            sh.setFillColor(sf::Color(255, 190, 120));
+        else if (look == 2) {     // scrap pellet: the blast and the sectors
+            EntityFactory::scrapPellet(bl, sh);
         }
-        else if (look == 3) {     // spin storm
+        else if (look == 3) {     // spin storm: smaller molten bolts
             sh.setPoint(0, { 0.f, -8.f }); sh.setPoint(1, { 3.f, 0.f }); sh.setPoint(2, { 0.f, 8.f }); sh.setPoint(3, { -3.f, 0.f });
-            sh.setFillColor(sf::Color(255, 90, 70));
         }
+        bl.life0 = life;
         return j;
     }
 
@@ -1344,7 +1344,7 @@ private:
         const int n = static_cast<int>(cp("rockets", "rockets_p2", 4.f));
         if (m_atkT < tell) { m_podGlow = std::max(m_podGlow, m_atkT / tell); return false; }
         m_podGlow = 1.f;
-        while (m_fired[0] < n&& m_atkT >= tell + m_fired[0] * iv) {
+        while (m_fired[0] < n && m_atkT >= tell + m_fired[0] * iv) {
             const int k = m_fired[0];
             const int side = k % 2, tube = (k / 2) % 2;
             const sf::Vector2f at = podMuzzle(bi, side, tube);
@@ -2028,7 +2028,7 @@ private:
         const auto shade = [](sf::Color col, float k, uint8_t a = 255) {
             return sf::Color(static_cast<uint8_t>(std::clamp(col.r * k, 0.f, 255.f)), static_cast<uint8_t>(std::clamp(col.g * k, 0.f, 255.f)),
                 static_cast<uint8_t>(std::clamp(col.b * k, 0.f, 255.f)), a);
-            };
+        };
         const sf::Color fill = shade(hull, 0.62f);
         const sf::Color skin(static_cast<uint8_t>(std::min(255, hull.r + 40)), static_cast<uint8_t>(std::min(255, hull.g + 30)),
             static_cast<uint8_t>(std::min(255, hull.b + 30)), 230);
@@ -2316,11 +2316,11 @@ private:
         sf::VertexArray va(sf::PrimitiveType::Triangles);
         const auto tri = [&](sf::Vector2f a, sf::Vector2f b, sf::Vector2f c0, sf::Color cc) {
             va.append(sf::Vertex{ a, cc }); va.append(sf::Vertex{ b, cc }); va.append(sf::Vertex{ c0, cc });
-            };
+        };
         const auto q4 = [&](sf::Vector2f a, sf::Vector2f b, sf::Vector2f c0, sf::Vector2f d, sf::Color cc) { tri(a, b, c0, cc); tri(a, c0, d, cc); };
         const auto para = [&](float px, float py, float pw, float ph, sf::Color cc, float s) {
             q4({ px + s, py }, { px + pw + s, py }, { px + pw, py + ph }, { px, py + ph }, cc);
-            };
+        };
         const sf::Color RUST = col(150, 52, 44), RUST_HI = col(214, 96, 78), RUST_DK = col(64, 20, 20), BOLT = col(232, 150, 128);
         // ---- frame ----
         const float e8 = 8.f * k, e5 = 5.f * k;

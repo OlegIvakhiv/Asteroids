@@ -70,6 +70,30 @@ struct TransformComponent {
 // PLAYER — everything specific to the player ship
 // ============================================================================
 
+/**
+ * @brief What the fitted gear does to the ship, ready to multiply (Stage 6.4).
+ * InventorySystem fills it every logic pass from the fitted items' rolls;
+ * every system that owns a number reads its own field. The defaults change
+ * nothing, so a ship with no gear -- and every ShadowWorld ship -- flies as
+ * before.
+ */
+struct GearMods {
+    float hullMul = 1.f, resist = 0.f;                     // max hull x, resistance 0..1 (combined with class)
+    float energyFlat = 0.f, energyMul = 1.f, regenMul = 1.f;
+    float thrustMul = 1.f, turboPowerMul = 1.f, turboDrainMul = 1.f, turnMul = 1.f;
+    float dashCostMul = 1.f, dashDistMul = 1.f, iframesMul = 1.f;
+    float shotEnergyMul = 1.f, plasmaDmgMul = 1.f, fireRateMul = 1.f, projSpeedMul = 1.f;
+    float riftDmgMul = 1.f, riftChargeMul = 1.f, riftRadiusMul = 1.f;
+    float heatCapMul = 1.f, coolingMul = 1.f, ventWindowMul = 1.f, overdriveAdd = 0.f;
+    float poiseMul = 1.f, staggerMul = 1.f, parryWindowMul = 1.f, parryReflectMul = 1.f;
+    float kineticMul = 1.f, meleeMul = 1.f;                // melee = ram + shoulder bash
+    float magnetMul = 1.f, scrapGainMul = 1.f;
+    // Deflector. kind: 0 none, 1 regenerating shield, 2 Scrap Bulwark (repairs from scrap)
+    int   shieldKind = 0;
+    float shieldCap = 0.f, shieldRegen = 0.f, shieldDelay = 3.f, shieldBreak = 6.f, shieldOverflow = 0.5f;
+    float bulwarkPerCube = 2.f;   // Scrap Bulwark: shield per scrap cube
+};
+
 struct PlayerComponent {
     uint32_t entityId = 0;
 
@@ -229,13 +253,40 @@ struct PlayerComponent {
     int   huntedBy = 0;                // enemies engaged right now (HUD)
 
     // ---- Repair kits (RepairSystem) ----
-    // Q spends one: the hull slowly mends by half its max. While it runs the
-    // ship crawls and cannot shoot or parry (the dodge still works); any hit
-    // stops it, and the rest of that kit is lost.
-    int   repairKits = 2;
+    // A kit on the belt (keys 1-8) starts it: the hull slowly mends by half its
+    // max. While it runs the ship crawls and cannot shoot or parry (the dodge
+    // still works); any hit stops it, and the rest of that kit is lost. The
+    // kits themselves live in the inventory (EntityManager::inv).
     bool  repairing = false;
     float repairLeft = 0.f;            // hp still to give
     float repairPulse = 0.f;           // drives the yellow outline
+
+    // ---- Inventory (InventorySystem) ----
+    // Equip load band: 0 free, 1 HEAVY (dodge drops a tier), 2 OVERLOADED
+    // (half thrust, no dodge). InputSystem reads it.
+    std::uint8_t loadBand = 0;
+    std::uint8_t primaryLoadout = 0;   // 0 = A, 1 = B
+    float swapTimer = 0.f;             // Primary swap in progress: LMB holds fire
+    // Belt consumables
+    float regenBoostTimer = 0.f;       // fusion cell: energy regen x regenBoost
+    float regenBoost = 1.f;
+    float droneHealLeft = 0.f;         // drone worker: hp still to give
+    float droneHealRate = 0.f;         // hp per second
+    // The frame's own max hull / energy before gear (set on the first logic
+    // pass). InventorySystem applies the gear on top of these every pass.
+    float baseMaxHp = 0.f;
+    float baseMaxEnergy = 0.f;
+
+    // ---- Gear (Stage 6.4) ----
+    GearMods gear;
+    float shield = 0.f;              // current deflector shield
+    float shieldDelayT = 0.f;        // s until regen starts (reset by every hit)
+    float shieldBreakT = 0.f;        // s of break recovery left (popped shield)
+    float shieldHitFlash = 0.f;      // HUD flash (a hit soaked)
+    float shieldBreakFlash = 0.f;    // HUD flash (the shield popped)
+    float scrapGainCarry = 0.f;      // fractional scrap from Salvager rigs
+    bool  gearInit = false;          // first gear pass done (shield starts full)
+    int   shieldDefKey = -1;         // the deflector the shield belongs to
 };
 
 // ============================================================================
@@ -341,6 +392,16 @@ struct BulletComponent {
     float    seekSpeed = 0.f;           // >0 = seeking (px/s, constant)
     float    seekTurn = 0.f;            // deg/s it can bend
     float    seekWobbleAmp = 0.f;       // deg of weave at range; shrinks as it closes
+    // ---- Rakshari ordnance (23 Nov) ----
+    // molten: a cast-scrap bolt. It cools from yellow-white to dull iron over
+    // `life0` and is never seen to vanish: past its range it keeps flying
+    // while on screen, and only an off-screen bolt is retired (WeaponSystem).
+    // scrap: 1..3 = a jagged scrap pellet (shotgun-type attacks); its range
+    // stays its range, the wedge is drawn to it.
+    uint8_t molten = 0;
+    uint8_t scrap = 0;
+    float   life0 = 0.f;                // the lifetime it was fired with
+    float   age = 0.f;
 };
 
 // ============================================================================
@@ -660,6 +721,11 @@ struct HealthComponent {
     /// kit pickup and of a beacon map pickup.
     float kitChance = 0.f;
     float beaconChance = 0.f;
+    /// Gear on destruction (LootSystem): chance, how many rolls, lowest tier
+    /// (0..4), and the faction whose gear it may hold (index into a short
+    /// table: 0 none, 1 Rakshari).
+    float itemChance = 0.f;
+    std::uint8_t itemCount = 1, itemMinTier = 0, itemFaction = 0;
     /// A POI structure: takes hits (the flash shows them) and never breaks.
     bool  indestructible = false;
 

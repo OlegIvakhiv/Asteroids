@@ -97,8 +97,10 @@ public:
             return;
         }
 
-        // A repair kit running: no weapons at all (RepairSystem).
-        bool fireHeld = InputRegistry::isPressed(binds["fire"].get<std::string>()) && !playerStats.repairing;
+        // A repair kit running: no weapons at all (RepairSystem). A Primary
+        // loadout swap in progress (InventorySystem): LMB waits it out.
+        bool fireHeld = InputRegistry::isPressed(binds["fire"].get<std::string>()) && !playerStats.repairing
+            && playerStats.swapTimer <= 0.f;
         bool detonateKey = InputRegistry::isPressed(
             (*m_lua)["rift_detonate_key"].get_or(std::string("MouseRight"))
         );
@@ -115,7 +117,9 @@ public:
 
         // CRUISE: shooting costs less while nothing is engaged (rock clearing).
         const float cruiseK = CruiseSystem::shotCost(*m_lua, playerStats.cruise);
-        const float shotEnergy = wcfg("shot_energy_cost", 3.f) * (refit ? kit.shotEnergyScale : 1.f) * cruiseK;
+        const GearMods& gear = playerStats.gear;     // 6.4: fitted gear
+        const float shotEnergy = wcfg("shot_energy_cost", 3.f) * (refit ? kit.shotEnergyScale : 1.f) * cruiseK
+            * gear.shotEnergyMul;
         const float shotHeat = wcfg("shot_heat", 5.0f) * (refit ? kit.shotHeatScale : 1.f) * cruiseK;
         const float riftEnergy = wcfg("rift_energy_cost", 24.f) * riftCostScale * cruiseK;
         const float riftHeat = wcfg("rift_heat", 52.f) * cruiseK;
@@ -155,7 +159,7 @@ public:
             playerStats.riftChargeTimer += dt;
             playerStats.energyDrive = std::max(0.f, playerStats.energyDrive - riftChargeDrain * dt);
 
-            const float chargeTime = (*m_lua)["rift_charge_time"].get_or(0.6f);
+            const float chargeTime = std::max(0.1f, (*m_lua)["rift_charge_time"].get_or(0.6f) * gear.riftChargeMul);
             const float chargeT = std::clamp(playerStats.riftChargeTimer / chargeTime, 0.f, 1.f);
 
             // Sparks converge INWARD on the nose � reads as gathering energy.
@@ -227,11 +231,12 @@ public:
 
                 uint32_t boltId = m_ef->createRiftBolt(*m_em, spawnPos, vel,
                     playerTf.rotation, *m_lua, m_worldId);
-                if (refit) {
+                {
                     const size_t bi = m_em->getEntityIndex(boltId);
                     if (bi != (size_t)-1) {
-                        m_em->bullets[bi].damage *= kit.riftPower;
-                        m_em->bullets[bi].knockback *= kit.riftPower;
+                        const float p = refit ? kit.riftPower : 1.f;
+                        m_em->bullets[bi].damage *= p * gear.riftDmgMul;
+                        m_em->bullets[bi].knockback *= p;
                     }
                 }
                 playerStats.riftBoltEntityId = boltId;
@@ -292,7 +297,7 @@ public:
         if (canFire) {
             float rotRad = (playerTf.rotation - 90.f) * 3.14159f / 180.f;
             sf::Vector2f direction(std::cos(rotRad), std::sin(rotRad));
-            float bulletSpeed = (*m_lua)["bullet_speed"].get_or(800.f);
+            float bulletSpeed = (*m_lua)["bullet_speed"].get_or(800.f) * gear.projSpeedMul;
             sf::Vector2f spawnPos = playerTf.position + direction * 50.f;
             float bulletAngle = playerTf.rotation;
             float gunLocalX = 0.f;
@@ -325,6 +330,10 @@ public:
 
             const uint32_t boltId = m_ef->createBullet(*m_em, spawnPos, direction * bulletSpeed,
                 bulletAngle, *m_lua, m_worldId);
+            if (gear.plasmaDmgMul != 1.f) {
+                const size_t bi = m_em->getEntityIndex(boltId);
+                if (bi != (size_t)-1 && bi < m_em->bullets.size()) m_em->bullets[bi].damage *= gear.plasmaDmgMul;
+            }
             // Painted plasma. The bolt is the player's colour; the Rift stays violet.
             if (refit) {
                 const size_t bi = m_em->getEntityIndex(boltId);
@@ -336,7 +345,7 @@ public:
                 }
             }
             playerStats.shootTimer = (*m_lua)["fire_rate"].get_or(0.2f)
-                * (refit ? kit.fireIntervalScale : 1.f);
+                * (refit ? kit.fireIntervalScale : 1.f) / std::max(0.1f, gear.fireRateMul);
 
             playerStats.energyDrive = std::max(0.f, playerStats.energyDrive - shotEnergy);
             addHeat(playerStats, shotHeat, playerTf.position);
@@ -384,6 +393,38 @@ private:
     // ========================================================================
     // PROJECTILES: homing steering, trails, lifetime
     // ========================================================================
+    /**
+     * @brief A Rakshari MOLTEN IRON BOLT in flight.
+     *
+     * It COOLS: yellow-white core at the muzzle, the hot orange of the sheet,
+     * then down to dull iron with a rusty rim over its nominal range. A dim
+     * round is not a spent round.
+     *
+     * It never VANISHES in sight: it's a lump of metal, not plasma. Past its
+     * nominal lifetime it keeps flying while it's on screen; only once it has
+     * left the view is it retired (and a hard cap of `kMaxAge` keeps a stray
+     * one from circling forever in a big arena).
+     */
+    void moltenBolt(size_t i, BulletComponent& b) {
+        static constexpr float kMaxAge = 12.f, kMargin = 160.f;
+        const float u = std::clamp(b.age / std::max(0.1f, b.life0), 0.f, 1.f);
+        const auto mix = [](sf::Color a, sf::Color c, float t) {
+            return sf::Color(static_cast<uint8_t>(a.r + (c.r - a.r) * t), static_cast<uint8_t>(a.g + (c.g - a.g) * t),
+                static_cast<uint8_t>(a.b + (c.b - a.b) * t), static_cast<uint8_t>(a.a + (c.a - a.a) * t));
+        };
+        static const sf::Color white(255, 214, 150), hot(255, 150, 50), iron(132, 116, 108);
+        static const sf::Color rimHot(130, 40, 22, 235), rimCold(96, 52, 38, 235);
+        auto& sh = m_em->renders[i].shape;
+        sh.setFillColor(u < 0.25f ? mix(white, hot, u / 0.25f) : mix(hot, iron, (u - 0.25f) / 0.75f));
+        sh.setOutlineColor(mix(rimHot, rimCold, u));
+
+        if (b.lifetime > 0.f || b.markedForDestroy || !m_em->camValid) return;
+        if (b.age > kMaxAge) return;
+        const sf::Vector2f d = m_em->transforms[i].position - m_em->camCentre;
+        const sf::Vector2f h = m_em->camSize * 0.5f + sf::Vector2f(kMargin, kMargin);
+        if (std::fabs(d.x) < h.x && std::fabs(d.y) < h.y) b.lifetime = 0.05f;   // still in sight: keeps flying
+    }
+
     void updateProjectiles(float dt, size_t playerIdx) {
         (void)playerIdx;
 
@@ -396,7 +437,12 @@ private:
             if (type != BodyType::Bullet) continue;
 
             auto& bullet = m_em->bullets[i];
+            // The lifetime it was really fired with: callers re-tune a round
+            // after the factory made it, so read it on its first frame.
+            if (bullet.age <= 0.f) bullet.life0 = bullet.lifetime;
+            bullet.age += dt;
             bullet.lifetime -= dt;
+            if (bullet.molten && bullet.isEnemyBullet) moltenBolt(i, bullet);
 
             // ---- Trace (the Barge's heavy slug) ----
             // Short-lived embers dropped along the path: a hot line that
@@ -765,8 +811,9 @@ private:
         if (nearestIdx == (size_t)-1 || nearestDist > impactThreshold) {
             m_em->sfx("player.rift.burst", boltPos);
             const float power = playerStats.kit.valid ? playerStats.kit.riftPower : 1.f;
-            const float burstRadius = (*m_lua)["rift_burst_radius"].get_or(120.f) * std::sqrt(power);
-            const float burstDamage = (*m_lua)["rift_burst_damage"].get_or(20.f) * power;
+            const float burstRadius = (*m_lua)["rift_burst_radius"].get_or(120.f) * std::sqrt(power)
+                * playerStats.gear.riftRadiusMul;
+            const float burstDamage = (*m_lua)["rift_burst_damage"].get_or(20.f) * power * playerStats.gear.riftDmgMul;
             const float burstKnock = wcfg("rift_burst_knockback", 420.f);
 
             m_em->addDebugAoE(boltPos, impactThreshold, sf::Color(0, 255, 200, 255), 0.5f);
@@ -888,7 +935,7 @@ private:
             m_em->sfx("player.rift.overload", boltPos);
             const float riftDamage = (*m_lua)["rift_damage"].get_or(45.f)
                 * wcfg("rift_overload_multiplier", 4.f)
-                * (playerStats.kit.valid ? playerStats.kit.riftPower : 1.f);
+                * (playerStats.kit.valid ? playerStats.kit.riftPower : 1.f) * playerStats.gear.riftDmgMul;
             m_em->healths[nearestIdx].currentHp -= riftDamage;
             m_em->healths[nearestIdx].stunTimer = wcfg("rift_overload_stun", 2.5f);
             m_em->enemies[nearestIdx].hitFlashTimer = 0.25f;
@@ -948,12 +995,12 @@ private:
         // Class thermal profile: light runs hot and sheds it fast, heavy soaks
         // it and sheds it slowly. Medium is 1.0 across the board.
         const ship::ClassFeel feel = ship::classFeelFor(*m_lua, ps.kit);
-        ps.maxWeaponHeat = wcfg("max_weapon_heat", 100.f) * feel.heatCapacity;
+        ps.maxWeaponHeat = wcfg("max_weapon_heat", 100.f) * feel.heatCapacity * ps.gear.heatCapMul;
 
         const float coolDelay = wcfg("heat_cool_delay", 0.40f);
-        const float coolRate = wcfg("heat_cool_rate", 34.f) * feel.heatCool;
-        const float ventRate = wcfg("heat_vent_rate", 50.f) * feel.heatVent;
-        const float unlockAt = wcfg("heat_unlock_threshold", 30.f) * feel.heatCapacity;
+        const float coolRate = wcfg("heat_cool_rate", 34.f) * feel.heatCool * ps.gear.coolingMul;
+        const float ventRate = wcfg("heat_vent_rate", 50.f) * feel.heatVent * ps.gear.coolingMul;
+        const float unlockAt = wcfg("heat_unlock_threshold", 30.f) * feel.heatCapacity * ps.gear.heatCapMul;
         (void)coolDelay;
 
         if (ps.heatCoolDelay > 0.f) ps.heatCoolDelay -= dt;

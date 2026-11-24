@@ -53,6 +53,7 @@
 #include "ISystem.hpp"
 #include "core/EntityManager.hpp"
 #include "utils/LuaConfig.hpp"
+#include "utils/Inventory.hpp"     // kit pickups go onto the belt
 #include <SFML/Graphics.hpp>
 #include <cmath>
 #include <cstdlib>
@@ -73,7 +74,12 @@ public:
         auto& list = m_em->scrapPickups;
         if (list.empty()) return;
 
-        const float magnetR = cfg("magnet_radius", 150.f);
+        // ---- The player, if there is one ----
+        const size_t p = m_em->getEntityIndex(m_playerEntityId);
+        const bool alive = (p != (size_t)-1) && b2Body_IsValid(m_em->physics[p].bodyId);
+        PlayerComponent* pc = alive ? &m_em->players[p] : nullptr;
+
+        const float magnetR = cfg("magnet_radius", 150.f) * (pc ? pc->gear.magnetMul : 1.f);   // + Magnet Coil rigs
         const float collectR = cfg("collect_radius", 26.f);
         const float homeNear = cfg("home_speed_near", 620.f);
         const float homeFar = cfg("home_speed_far", 240.f);
@@ -82,9 +88,6 @@ public:
         const float drag = cfg("drift_drag", 1.6f);
         const float life = cfg("lifetime", 30.f);
 
-        // ---- The player, if there is one ----
-        const size_t p = m_em->getEntityIndex(m_playerEntityId);
-        const bool alive = (p != (size_t)-1) && b2Body_IsValid(m_em->physics[p].bodyId);
         sf::Vector2f pPos, pVel;
         if (alive) {
             pPos = m_em->transforms[p].position;
@@ -108,15 +111,37 @@ public:
 
                 // ---- Collected ----
                 if (dist <= collectR + (s.kind ? 10.f : 0.f)) {
-                    if (s.kind == 1) {          // repair kit
-                        ++m_em->players[p].repairKits;
+                    if (s.kind == 1) {          // repair kit: onto the belt (or the hold)
+                        if (m_em->inv && m_em->inv->cat) {
+                            const int kit = m_em->inv->cat->idOf("repair_kit");
+                            const inv::Item it{ kit, 2, 1 };
+                            if (kit < 0 || !m_em->inv->hasRoomFor(it)) {   // no room: it stays out there
+                                s.pulled = false;
+                                continue;
+                            }
+                            m_em->inv->add(it);
+                        }
                         m_em->sfxUi("player.repair.pickup");
                     }
                     else if (s.kind == 2) {     // beacon map: PoiSystem decodes it
                         ++m_em->beaconMaps;
                         m_em->sfxUi("hud.beacon.pickup");
                     }
-                    else { m_em->scrap += s.value; m_em->runScrap += s.value; }
+                    else {
+                        // Salvager rigs: the gain rounds through a carry, so +12 % on
+                        // 5-scrap cubes still pays out exactly over a run.
+                        int value = s.value;
+                        if (pc && pc->gear.scrapGainMul != 1.f) {
+                            pc->scrapGainCarry += s.value * (pc->gear.scrapGainMul - 1.f);
+                            const int extra = static_cast<int>(std::floor(pc->scrapGainCarry));
+                            pc->scrapGainCarry -= static_cast<float>(extra);
+                            value += extra;
+                        }
+                        m_em->scrap += value; m_em->runScrap += value;
+                        // Scrap Bulwark: every cube welds a little back on.
+                        if (pc && pc->gear.shieldKind == 2 && pc->gear.shieldCap > 0.f)
+                            pc->shield = std::min(pc->gear.shieldCap, pc->shield + pc->gear.bulwarkPerCube);
+                    }
                     collectFx(s.position, pVel);
                     removeAt(i);
                     continue;

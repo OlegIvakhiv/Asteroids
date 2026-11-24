@@ -50,6 +50,9 @@
 #include "systems/PoiSystem.hpp"            // points of interest: guards, shields, beacons, charting
 #include "systems/BountySystem.hpp"         // hunters sent after a killing spree
 #include "systems/BossSystem.hpp"           // the Dreadnought: arena, attacks, death
+#include "systems/InventorySystem.hpp"      // the equip screen (I), the belt (1-8), the Primary swap (Q)
+#include "systems/LootSystem.hpp"           // gear drops in the world
+#include "utils/Inventory.hpp"
 #include "utils/LevelGen.hpp"
 #include "utils/FieldGen.hpp"
 #include <random>
@@ -95,6 +98,9 @@ public:
         // behaviour, so an install without scripts/zones.lua still runs.
         reloadZones();
         loadLevels();                      // scripts/levels.lua; missing = unbounded space
+        loadItems();                       // scripts/items.lua: the gear catalogue
+        m_inventory.reset(m_itemCat, m_lua);
+        m_entityManager.inv = &m_inventory;
 
         // 2. Create Player
         m_playerEntityId = m_entityFactory.createPlayer(
@@ -140,6 +146,10 @@ public:
         m_entityManager.reserveAll(8192);
         m_debrisSystem.init(ctx);
         m_scrapSystem.init(ctx);
+        m_lootSystem.init(ctx);
+        m_lootSystem.setRefs(&m_inventory);
+        m_lootSystem.clear();
+        m_lootSystem.setSector(m_levelIndex);
         m_menuSystem.init(ctx);
         m_zoneSystem.init(ctx);
         m_devSystem.init(ctx);
@@ -153,6 +163,7 @@ public:
         m_bountySystem.setEnemySystem(&m_enemySystem);
         m_bossSystem.init(ctx);
         m_bossSystem.setEnemySystem(&m_enemySystem);
+        m_inventorySystem.init(ctx);
         m_devSystem.setSystems(&m_enemySystem, &m_aiSystem, &m_debugSystem, &m_zoneSystem);
         loadCurrentShip();                 // the ship flown last time, model and paint included
         if (m_shipDesign.mountedGuns().empty() && m_shipDesign.mountedEngines().empty())
@@ -162,6 +173,8 @@ public:
         m_refitSystem.setDesign(&m_shipDesign);
         m_refitSystem.setLivery(&m_livery);
         m_refitSystem.setShipName(m_currentShipName);
+        m_inventorySystem.setRefs(&m_inventory, &m_runLog, &m_shipDesign, &m_livery, &m_refitSystem.shipName(), &m_repairSystem);
+        m_inventorySystem.setDrop([this](const inv::Item& it) { m_lootSystem.spawnFromShip(it); });
 
         m_menuSystem.setRecord(&m_record);
         m_menuSystem.setSettings(&m_settings);
@@ -206,6 +219,26 @@ public:
         }
 
         // ====================================================================
+        // 1b. INVENTORY (the frozen world under the equip screen)
+        // ====================================================================
+        if (m_state == GameState::Inventory) {
+            m_window.setView(m_cameraSystem.getWorldView());
+            m_zoneSystem.update(0.f);
+            m_levelSystem.drawWorld();
+            m_debrisSystem.update(0.f);
+            m_scrapSystem.draw();
+            m_lootSystem.draw();
+            m_particleSystem.update(0.f);
+            m_renderSystem.update(0.f);
+            m_inventorySystem.setFont(const_cast<sf::Font*>(m_hudSystem.font()));
+            if (m_inventorySystem.updateScreen(realDt, m_runTime, m_levelIndex)) {
+                m_state = GameState::Playing;
+                m_menuSystem.setState(m_state);
+            }
+            return;
+        }
+
+        // ====================================================================
         // 2. PAUSED (draw frozen world, show menu)
         // ====================================================================
         if (m_state == GameState::Paused) {
@@ -214,6 +247,7 @@ public:
             m_levelSystem.drawWorld();      // the Void and the rift stay on a held frame
             m_debrisSystem.update(0.f);     // wreckage stays on screen, frozen
             m_scrapSystem.draw();
+            m_lootSystem.draw();
             m_particleSystem.update(0.f);
             m_renderSystem.update(0.f);
             m_debugSystem.update(0.f);
@@ -285,8 +319,10 @@ public:
         m_bossSystem.drawUnder();     // bombardment markers, shotgun sectors, the pulse
         m_debrisSystem.update(dt);
         m_scrapSystem.draw();
+        m_lootSystem.draw();          // gear on the ground
         m_particleSystem.update(dt);
         m_renderSystem.update(dt);
+        m_inventorySystem.drawWorld();   // the drone worker, while it heals
         m_bossSystem.drawOver();      // reactor core, charge orbs, sight lines, death cracks
         m_debugSystem.update(dt);
         m_devSystem.drawWorld();
@@ -308,6 +344,11 @@ public:
         m_bountySystem.drawHud({ static_cast<float>(m_window.getSize().x), static_cast<float>(m_window.getSize().y) });
         m_poiSystem.drawHud({ static_cast<float>(m_window.getSize().x), static_cast<float>(m_window.getSize().y) });
         m_levelSystem.drawHud(realDt);      // minimap, full map (M), Void warnings, banners
+        m_inventorySystem.setFont(const_cast<sf::Font*>(m_hudSystem.font()));
+        if (m_levelState.active) m_inventorySystem.drawHud(realDt);   // the belt, the loadout, the load
+        m_lootSystem.setFont(m_hudSystem.font());
+        m_lootSystem.drawHud();                                         // the loot feed
+        if (m_state == GameState::Playing && m_runActive) m_runLog.sectorTime += realDt;
 
         // ----- 3f2. TUBE ON: the terminal switched the screen off on the way
         //      out; flight switches it back on. No-op once it has finished.
@@ -328,7 +369,33 @@ public:
         //      under anyone.
         m_devSystem.drawOverlay(realDt);
         serviceDevRequests();
+
+        // ----- 3i. THE INVENTORY KEY. Last: this frame has been drawn, so the
+        //      screen opens over a finished picture. InputRegistry is blocked
+        //      while the dev menu is open, so it can't open under it.
+        if (m_state == GameState::Playing) {
+            const bool down = InputRegistry::isPressed(m_inventorySystem.openKey());
+            const bool alive = m_entityManager.getEntityIndex(m_playerEntityId) != (size_t)-1;
+            if (down && !m_invKeyWas && alive && m_levelState.active) openInventory();
+            m_invKeyWas = down;
+        }
+        else m_invKeyWas = true;
     }
+
+    /// The equip screen. The run pauses under it.
+    void openInventory() {
+        m_state = GameState::Inventory;
+        m_menuSystem.setState(m_state);
+        m_inventorySystem.open();
+    }
+
+    /// game.cpp forwards the wheel: in flight it swaps the Primary loadout.
+    void onMouseWheel(float delta) {
+        if (m_state == GameState::Playing) m_inventorySystem.onWheel(delta);
+    }
+
+    InventorySystem& getInventorySystem() { return m_inventorySystem; }
+    inv::Inventory& getInventory() { return m_inventory; }
 
     /**
      * @brief Reload all three Lua scripts and rebuild the archetype cache.
@@ -356,6 +423,12 @@ public:
             // stale-handle trap the enemy registry has.
             reloadZones();
             loadLevels();                   // tuning only: the level in play keeps its shape
+            {   // items.lua: the hold keeps its gear, re-found by key
+                const inv::Catalogue old = m_itemCat;
+                loadItems();
+                m_inventory.cat = &m_itemCat;
+                m_inventory.remap(old);
+            }
             m_audioSystem.reload();         // sounds.lua: gains, caps, new files
             std::cout << "Scripts reloaded!" << std::endl;
             return true;
@@ -475,8 +548,7 @@ public:
         // 3. Re-create the player
         m_playerEntityId = m_entityFactory.createPlayerFromDesign(
             m_entityManager, spawn, m_lua, m_worldId, m_shipDesign, m_livery);
-        if (const size_t np = m_entityManager.getEntityIndex(m_playerEntityId); np != (size_t)-1)
-            m_entityManager.players[np].repairKits = m_lua["repair"]["start_kits"].get_or(2);
+        m_entityManager.inv = &m_inventory;   // kits and gear live in the inventory, across sectors
 
         m_gameView.setCenter(m_entityManager.transforms[
             m_entityManager.getEntityIndex(m_playerEntityId)].position);
@@ -507,6 +579,10 @@ public:
         m_hudSystem.init(ctx);
         m_debrisSystem.init(ctx);
         m_scrapSystem.init(ctx);
+        m_lootSystem.init(ctx);
+        m_lootSystem.setRefs(&m_inventory);
+        m_lootSystem.clear();
+        m_lootSystem.setSector(m_levelIndex);
         m_menuSystem.init(ctx);
         m_zoneSystem.init(ctx);
         m_devSystem.init(ctx);
@@ -520,6 +596,9 @@ public:
         m_bountySystem.setEnemySystem(&m_enemySystem);
         m_bossSystem.init(ctx);
         m_bossSystem.setEnemySystem(&m_enemySystem);
+        m_inventorySystem.init(ctx);
+        m_inventorySystem.setRefs(&m_inventory, &m_runLog, &m_shipDesign, &m_livery, &m_refitSystem.shipName(), &m_repairSystem);
+        m_inventorySystem.setDrop([this](const inv::Item& it) { m_lootSystem.spawnFromShip(it); });
         if (m_shipDesign.mountedGuns().empty() && m_shipDesign.mountedEngines().empty())
             m_shipDesign.autoMount();
 
@@ -539,6 +618,8 @@ public:
             // A new run: SECTOR 01 of a fresh seed.
             m_levelIndex = 0;
             m_runSeed = std::random_device{}();
+            m_inventory.reset(m_itemCat, m_lua);   // gear lasts one run (for now)
+            m_runLog.reset();
             restart();
             m_record.beginRun();
             m_runActive = true;
@@ -625,6 +706,7 @@ private:
         m_devSystem.beginPass();
 
         m_cruiseSystem.update(dt);          // CRUISE/HUNT before turbo and weapons read it
+        m_inventorySystem.update(dt);       // belt (1-8), Primary swap (Q), load band: before Repair and Input
         m_repairSystem.update(dt);          // repair kit: before InputSystem reads `repairing`
         m_inputSystem.update(dt);
         m_physicsSystem.update(dt);
@@ -639,6 +721,7 @@ private:
         m_turretSystem.update(dt);
         m_bossSystem.update(dt);            // the Dreadnought (AISystem and TurretSystem skip it)
         m_scrapSystem.update(dt);           // after DamageSystem: this frame's drops exist
+        m_lootSystem.update(dt);            // gear: rolls this frame's loot requests, pickups
         m_levelSystem.update(dt);           // sub-zone, the Void's edge, the rift
         m_poiSystem.update(dt);             // POIs: guards, shields, beacons, the 50% rule
         m_bountySystem.update(dt);          // a price on your head
@@ -649,6 +732,7 @@ private:
         for (const auto& k : m_entityManager.codexKills) {
             if (!k.empty() && !m_record.seen(k)) m_entityManager.sfxUi("term.codex.entry");
             m_record.kill(k);
+            logKill(k);
         }
         m_entityManager.codexKills.clear();
         m_seenScan -= passDt;
@@ -774,6 +858,11 @@ private:
             m_dev.requestReloadScripts = false;
             m_devSystem.reportReload(reloadScripts());
         }
+        if (m_dev.requestStockHold) {
+            m_dev.requestStockHold = false;
+            const int n = m_inventory.stockTest(m_lua);
+            m_inventorySystem.hudMessage(n > 0 ? "TEST GEAR IN THE HOLD - PRESS I" : "THE HOLD IS FULL", 2.5f);
+        }
     }
 
 public:
@@ -828,6 +917,7 @@ private:
     HudSystem m_hudSystem;
     DebrisSystem m_debrisSystem;
     ScrapSystem  m_scrapSystem;
+    LootSystem   m_lootSystem;
     MenuSystem m_menuSystem;
     AudioSystem m_audioSystem;
     settings::Settings m_settings;    ///< MACHINE RITES: saves/settings.txt
@@ -872,6 +962,48 @@ private:
     BountySystem           m_bountySystem;
     BossSystem             m_bossSystem;
 
+    // ---- Inventory (scripts/items.lua) ----
+    // The catalogue, the run's gear and the run's record. A new run resets
+    // the gear and the log; a rift to the next sector keeps both.
+    inv::Catalogue  m_itemCat;
+    inv::Inventory  m_inventory;
+    inv::RunLog     m_runLog;
+    InventorySystem m_inventorySystem;
+    bool            m_invKeyWas = true;
+
+    void loadItems() {
+        try { m_lua.script_file("scripts/items.lua"); }
+        catch (const std::exception& e) {
+            std::cerr << "[SystemManager] scripts/items.lua not loaded: " << e.what() << "\n  No gear this run.\n";
+            return;
+        }
+        m_itemCat.load(m_lua);
+    }
+
+    /// One kill into the RUN RECORD. Non-enemy keys are field objects.
+    void logKill(const std::string& k) {
+        const enemyarch::ArchetypeDef* a = m_enemyRegistry.byKey(k);
+        if (!a) { ++m_runLog.objects; return; }
+        ++m_runLog.total;
+        std::string name = a->display.empty() ? a->key : a->display;
+        for (auto& ch : name) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        ++m_runLog.kills[name];
+        m_runLog.killColor[name] = a->color;
+        sol::optional<sol::table> bossT = a->config["boss"];
+        const bool mainBoss = a->config["boss_rank"].get_or(std::string()) == "boss";
+        const bool elite = a->config["squad_role"].get_or(std::string()) == "elite" || a->plateEdgeWidth > 0.f;
+        if (mainBoss) ++m_runLog.bosses;
+        else if (bossT) ++m_runLog.miniBosses;
+        else if (elite) ++m_runLog.elites;
+        const float hp = a->config["hp"].get_or(0.f);
+        if (hp > m_runLog.strongestHp) {
+            m_runLog.strongestHp = hp;
+            m_runLog.strongest = name;
+            m_runLog.strongestKind = mainBoss ? "BOSS" : (bossT ? "MINI-BOSS" : (elite ? "ELITE" : ""));
+            m_runLog.strongestSector = m_levelIndex;
+        }
+    }
+
     // ---- Generated levels (scripts/levels.lua) ----
     // The first piece of run state: which sector of the run this is, and the
     // run's seed. The rift moves to the next index; a new run resets both.
@@ -904,7 +1036,7 @@ private:
      * scrap this run has collected. The run stays open in the Hunter Record.
      */
     void nextLevel() {
-        struct Carry { bool ok = false; float hp = 0, maxHp = 0, energy = 0, heat = 0, bounty = 0; int scrap = 0, kits = 0, kills = 0, picked = 0; } c;
+        struct Carry { bool ok = false; float hp = 0, maxHp = 0, energy = 0, heat = 0, bounty = 0; int scrap = 0, kills = 0, picked = 0; } c;
         const size_t pi = m_entityManager.getEntityIndex(m_playerEntityId);
         if (pi != (size_t)-1) {
             c.ok = true;
@@ -912,19 +1044,19 @@ private:
             c.maxHp = m_entityManager.healths[pi].maxHp;
             c.energy = m_entityManager.players[pi].energyDrive;
             c.heat = m_entityManager.players[pi].weaponHeat;
-            c.kits = m_entityManager.players[pi].repairKits;
             c.kills = m_entityManager.runKills; c.picked = m_entityManager.runScrap; c.bounty = m_entityManager.bountyHeat;
         }
         c.scrap = m_entityManager.scrap;
         ++m_levelIndex;
+        m_runLog.sectorTime = 0.f;           // the gear itself is in m_inventory: it just carries
         restart();
         m_entityManager.scrap = c.scrap;
+        m_inventorySystem.applyGearNow();   // gear max hull / energy first, then what's aboard
         const size_t ni = m_entityManager.getEntityIndex(m_playerEntityId);
         if (c.ok && ni != (size_t)-1) {
             m_entityManager.healths[ni].currentHp = std::min(c.hp, m_entityManager.healths[ni].maxHp);
-            m_entityManager.players[ni].energyDrive = c.energy;
+            m_entityManager.players[ni].energyDrive = std::min(c.energy, m_entityManager.players[ni].maxEnergyDrive);
             m_entityManager.players[ni].weaponHeat = c.heat;
-            m_entityManager.players[ni].repairKits = c.kits;
             m_entityManager.runKills = c.kills; m_entityManager.runScrap = c.picked; m_entityManager.bountyHeat = c.bounty;
         }
     }

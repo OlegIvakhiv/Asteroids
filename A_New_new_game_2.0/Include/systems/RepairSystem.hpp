@@ -1,11 +1,12 @@
 /**
  * @file RepairSystem.hpp
- * @brief Repair kits: Q to mend the hull, slowly, at a price.
+ * @brief Repair kits: mend the hull, slowly, at a price.
  *
  * ============================================================================
  * THE RULE
  * ============================================================================
- *   Q             spends one kit (a run starts with repair.start_kits).
+ *   THE BELT      a repair kit on the belt (keys 1-8, slot 1 at the start of
+ *                 a run) calls tryStart(); the kit is spent only if it starts.
  *                 Refused at full hull, mid-tumble, or with a kit already running.
  *   THE MEND      half of max HP (repair.amount), given over repair.time_hunt
  *                 seconds -- or repair.time_cruise while CRUISE is up, so a
@@ -19,7 +20,7 @@
  * owns everything else. Tuning: `repair = { ... }` in player.lua.
  *
  * @author Oleg Ivakhiv
- * @version 1.0
+ * @version 1.1 (Stage 6.0: started from the belt, kits live in the inventory)
  */
 
 #pragma once
@@ -38,7 +39,6 @@ public:
         m_em = ctx.em;
         m_lua = ctx.lua;
         m_playerEntityId = ctx.playerEntityId;
-        m_keyWasDown = true;   // a Q held through a restart must not fire
         m_lastHp = -1.f;
         m_sparkT = 0.f;
     }
@@ -55,24 +55,6 @@ public:
             stop(ps);
             m_em->sfxUi("player.repair.break");
         }
-
-        // ---- Q ----
-        sol::table binds = (*m_lua)["key_bindings"];
-        const std::string key = binds["repair"].get_or(std::string("Q"));
-        const bool down = InputRegistry::isPressed(key);
-        if (down && !m_keyWasDown) {
-            const bool canStart = !ps.repairing && ps.repairKits > 0
-                && hp.currentHp < hp.maxHp - 0.5f && ps.staggerTimer <= 0.f;
-            if (canStart) {
-                --ps.repairKits;
-                ps.repairing = true;
-                ps.repairLeft = hp.maxHp * cfg("amount", 0.5f);
-                ps.repairPulse = 0.f;
-                m_em->sfxUi("player.repair.start");
-            }
-            else if (!ps.repairing && ps.repairKits <= 0) m_em->sfxUi("player.energy.dry");
-        }
-        m_keyWasDown = down;
 
         // ---- The mend ----
         if (ps.repairing) {
@@ -106,6 +88,29 @@ public:
         m_lastHp = hp.currentHp;
     }
 
+    /**
+     * @brief Start a kit (the belt calls this). True = started: spend the kit.
+     * @param why Set to a short HUD reason when refused.
+     */
+    bool tryStart(const char** why = nullptr) {
+        if (!m_em || !m_lua) return false;
+        const size_t pi = m_em->getEntityIndex(m_playerEntityId);
+        if (pi == (size_t)-1 || pi >= m_em->players.size()) return false;
+        auto& ps = m_em->players[pi];
+        auto& hp = m_em->healths[pi];
+        const char* no = nullptr;
+        if (ps.repairing) no = "ALREADY REPAIRING";
+        else if (hp.currentHp >= hp.maxHp - 0.5f) no = "HULL IS FULL";
+        else if (ps.staggerTimer > 0.f) no = "TUMBLING";
+        if (no) { if (why) *why = no; return false; }
+        ps.repairing = true;
+        ps.repairLeft = hp.maxHp * cfg("amount", 0.5f);
+        ps.repairPulse = 0.f;
+        m_lastHp = hp.currentHp;
+        m_em->sfxUi("player.repair.start");
+        return true;
+    }
+
 private:
     void stop(PlayerComponent& ps) { ps.repairing = false; ps.repairLeft = 0.f; }
 
@@ -117,7 +122,6 @@ private:
     EntityManager* m_em = nullptr;
     sol::state* m_lua = nullptr;
     uint32_t m_playerEntityId = 0;
-    bool  m_keyWasDown = true;
     float m_lastHp = -1.f;
     float m_sparkT = 0.f;
 };

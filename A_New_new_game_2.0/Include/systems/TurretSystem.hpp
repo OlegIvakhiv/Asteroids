@@ -412,6 +412,7 @@ private:
             Round rd;
             rd.speed = v; rd.damage = dmg; rd.iframes = ifr; rd.lifetime = R / v;
             rd.size = 0.8f;
+            rd.pellet = true;
             fireRound(i, cfg, apex + side * (((k % 2) ? 1.f : -1.f) * turretmodel::kBarrelX * s), a, rd);
         }
 
@@ -503,7 +504,7 @@ private:
     }
 
     /// Per-round overrides on top of the archetype's ordinary gun.
-    struct Round { float speed = 0.f, damage = 0.f, iframes = 0.f, lifetime = 0.f, size = 1.f; bool heavy = false; };
+    struct Round { float speed = 0.f, damage = 0.f, iframes = 0.f, lifetime = 0.f, size = 1.f; bool heavy = false, pellet = false; };
 
     /**
      * @brief The factory's enemy bullet, then re-tuned (as AISystem's
@@ -533,10 +534,13 @@ private:
         sh.setPoint(2, { 0.f, 12.f * k });
         sh.setPoint(3, { -2.5f * k, 0.f });
         if (rd.heavy) {
+            // The heavy slug keeps its white-hot fill; the rim is iron now.
             sh.setFillColor(sf::Color(255, 236, 200));
             sh.setOutlineThickness(2.6f);
-            sh.setOutlineColor(sf::Color(255, 80, 40, 235));
+            sh.setOutlineColor(sf::Color(150, 50, 30, 235));
+            b.molten = 0;
         }
+        if (rd.pellet) EntityFactory::scrapPellet(b, sh);
     }
 
     void fireBurstRound(size_t i, EnemyComponent& ec,

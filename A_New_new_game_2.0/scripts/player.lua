@@ -47,7 +47,7 @@ cruise = {
 -- ship crawls and cannot shoot or parry (the dodge still works); a hit stops
 -- it and the rest of that kit is lost.
 repair = {
-    start_kits  = 2,      -- a new run starts with this many
+    -- start kits: items.lua -> inventory.start_kit (on the belt, slot 1)
     amount      = 0.5,    -- share of max HP one kit gives
     time_hunt   = 10.0,   -- s to give it all in a fight
     time_cruise = 5.0,    -- s in CRUISE
@@ -440,7 +440,9 @@ key_bindings = {
     rift_detonate_key   = "MouseRight",
     map    = "M",           -- Full sector map (AUSPEX)
     vent   = "E",           -- Overheat vent QTE
-    repair = "Q",           -- Use a repair kit
+    inventory = "I",        -- Inventory / equip screen (the run pauses)
+    swap   = "Q",           -- Swap Primary loadout A <-> B (the mouse wheel does too)
+    -- Belt (consumables) is on 1..8. The repair kit starts in slot 1.
 
     -- NOT the fire button, deliberately. Players mash fire the instant they
     -- overheat -- that is the reflex the lockout creates -- so binding the QTE

@@ -21,6 +21,8 @@
 #include <vector>
 #include <memory>
 #include "utils/components.hpp"
+
+namespace inv { class Inventory; }
 #include <sol/sol.hpp>
 #include <iostream>
 #include <random>
@@ -220,6 +222,7 @@ public:
         debris.clear();
         wreckShards.clear();
         scrapPickups.clear();
+        lootRequests.clear();
         codexKills.clear();
         sounds.clear();
         bossArena = BossArena{};
@@ -288,6 +291,9 @@ public:
 
     // ===== Scrap: the currency =====
     int scrap = 0;                                ///< Player's scrap balance this run
+    /// The run's gear (utils/Inventory). Owned by SystemManager, which points
+    /// this at it; null in the terminal's hidden worlds, so every user checks.
+    inv::Inventory* inv = nullptr;
 
     /// CODEX kills raised this pass (archetype keys, asteroid `codex` keys).
     /// DamageSystem pushes, SystemManager drains into the hunter record after
@@ -364,6 +370,20 @@ public:
         sfx("scrap.drop", pos, 1.f, 0.7f);
     }
 
+    /// A chance at gear (LootSystem rolls it). Either a `source` key from
+    /// items.lua loot.sources (an archetype key), or explicit odds (a POI
+    /// cache's item_chance). Raised by DamageSystem; LootSystem drains it.
+    struct LootRequest {
+        sf::Vector2f pos{}, vel{};
+        std::string source;            ///< loot.sources key; empty = use the fields below
+        float chance = 0.f;
+        int   count = 1;
+        int   minTier = 0;             ///< 0..4
+        std::string faction;           ///< "RAKSHARI": may drop that faction's gear
+        bool  carrier = false;         ///< a POI loot carrier: rolls loot.carrier too
+    };
+    std::vector<LootRequest> lootRequests;
+
     /// Beacon maps picked up and not yet decoded (PoiSystem spends them).
     int beaconMaps = 0;
 
@@ -427,6 +447,7 @@ public:
     /// The camera's centre without shake (CameraSystem writes it): the
     /// starfield scrolls with the CAMERA, not the ship.
     sf::Vector2f camCentre{ 0.f, 0.f };
+    sf::Vector2f camSize{ 0.f, 0.f };    // the world view's size (zoom included)
     bool camValid = false;
 
     /// A fresh id for EnemyComponent::linkGroup.
@@ -806,8 +827,27 @@ public:
     float damagePlayer(size_t playerIdx, float amount) {
         if (playerIdx >= healths.size() || playerIdx >= players.size() || amount <= 0.f) return 0.f;
         if (godMode) return 0.f;   // dev cheat -- the ONE place it has to live
-        const auto& ps = players[playerIdx];
-        const float taken = amount * ps.damageTakenScale * (ps.hyperarmor ? ps.hyperarmorDamageScale : 1.f);
+        auto& ps = players[playerIdx];
+        float raw = amount * (ps.hyperarmor ? ps.hyperarmorDamageScale : 1.f);
+
+        // ---- Deflector shield (6.4) ----
+        // The shield soaks the raw hit; plating resistance is for the hull.
+        // A hit bigger than what's left pops it: the rest reaches the hull at
+        // shieldOverflow (50 %), and the break recovery starts.
+        const GearMods& g = ps.gear;
+        if (g.shieldKind != 0 && g.shieldCap > 0.f) {
+            ps.shieldDelayT = g.shieldDelay;
+            if (ps.shield > 0.f) {
+                ps.shieldHitFlash = 0.18f;
+                if (raw <= ps.shield) { ps.shield -= raw; return 0.f; }
+                raw = (raw - ps.shield) * g.shieldOverflow;
+                ps.shield = 0.f;
+                ps.shieldBreakFlash = 0.6f;
+                if (g.shieldKind == 1) ps.shieldBreakT = g.shieldBreak;
+                sfxUi("player.shield.break", 0.9f);
+            }
+        }
+        const float taken = raw * ps.damageTakenScale;
         healths[playerIdx].currentHp -= taken;
         return taken;
     }

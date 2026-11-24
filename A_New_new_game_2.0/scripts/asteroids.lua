@@ -579,7 +579,8 @@ asteroid_types.POI_TENT          = poi("tent",    2.2, "rust")
 -- The derelict: a dead capital ship. It CAN be broken -- it is worth a lot.
 asteroid_types.POI_HULK          = poi("hulk",    8.0, "steel", {
     static_body = false, indestructible = false, hp = 2400, density = 40,
-    scrap_drop = { 40, 60 }, kit_chance = 1.0, beacon_chance = 0.5 })
+    scrap_drop = { 40, 60 }, kit_chance = 1.0, beacon_chance = 0.5,
+    item_chance = 1.0, item_count = 2, item_min_tier = 3 })      -- gear (LootSystem, items.lua loot)
 
 -- ============================================================================
 -- THE DREADNOUGHT'S REMAINS (BossSystem spawns them, never the spawner)
@@ -604,10 +605,12 @@ asteroid_types.DREAD_CHUNK = {
 -- Scavenger cache: the camps' and outposts' strongbox. New model, rich drop.
 asteroid_types.SCRAP_CACHE = poi("cache", 1.1, "rust", {
     static_body = false, indestructible = false, hp = 90, density = 8,
-    scrap_drop = { 14, 22 }, kit_chance = 0.35, beacon_chance = 0.15 })
+    scrap_drop = { 14, 22 }, kit_chance = 0.35, beacon_chance = 0.15,
+    item_chance = 0.30, item_faction = "RAKSHARI" })
 asteroid_types.SCRAP_CACHE_STEEL = poi("cache", 1.1, "steel", {
     static_body = false, indestructible = false, hp = 90, density = 8,
-    scrap_drop = { 14, 22 }, kit_chance = 0.35, beacon_chance = 0.15 })
+    scrap_drop = { 14, 22 }, kit_chance = 0.35, beacon_chance = 0.15,
+    item_chance = 0.30 })
 -- Scrap-rich ore: the mines' rocks. Amber veins, a fat drop, no split.
 asteroid_types.ORE_RICH = poi("ore_rich", 1.5, "rust", {
     static_body = false, indestructible = false, metallic = false,

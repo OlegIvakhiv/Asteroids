@@ -736,6 +736,10 @@ private:
             m_em->healths[p].currentHp = m_em->healths[p].maxHp;
             toast("HULL RESTORED");
         }
+        if (action(y, "STOCK THE HOLD (TEST GEAR)", !alive) && alive) {
+            m_dev->requestStockHold = true;
+            toast("TEST GEAR IN THE HOLD -- PRESS I");
+        }
         {
             const bool armed = m_pick == Pick::TeleportPlayer;
             const tui::Rect r{ m_cx, y, m_cw, 26.f };

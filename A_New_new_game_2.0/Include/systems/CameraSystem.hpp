@@ -197,6 +197,7 @@ public:
         m_view->setSize(m_baseSize * m_zoom * devScale);
         m_view->setCenter(m_smoothCenter + m_shakeOffset);
         m_em->camCentre = m_smoothCenter;
+        m_em->camSize = m_view->getSize();
         m_em->camValid = true;
         m_view->setRotation(sf::degrees(m_shakeAngle));
         m_window->setView(*m_view);

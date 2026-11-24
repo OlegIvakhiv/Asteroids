@@ -110,12 +110,57 @@ public:
         // ---- Refit kit: the hull scales the Lua baseline, never replaces it ----
         const ship::KitProfile& kit = playerStats.kit;
         const bool refit = kit.valid;
-        const ship::ClassFeel feel = ship::classFeelFor(*m_lua, kit);
+        ship::ClassFeel feel = ship::classFeelFor(*m_lua, kit);
+
+        // ---- Equip load (InventorySystem writes loadBand) ----
+        // HEAVY: the dodge drops one tier -- a Light rolls like a Medium, a
+        // Medium like a Heavy, a Heavy gets an even slower roll. Only the roll
+        // changes: poise, bash and armour stay the frame's own.
+        // OVERLOADED: thrust and turbo x overload_thrust, and no dodge.
+        float loadThrust = 1.f;
+        if (refit && playerStats.loadBand == 1) {
+            const ship::HullClass c = kit.hullClass;
+            if (c != ship::HullClass::Heavy) {
+                const ship::ClassFeel down = ship::classFeel(*m_lua,
+                    c == ship::HullClass::Light ? ship::HullClass::Medium : ship::HullClass::Heavy);
+                feel.dashDistancePx = down.dashDistancePx; feel.dashDuration = down.dashDuration;
+                feel.dashIframes = down.dashIframes;       feel.dashRecovery = down.dashRecovery;
+                feel.dashEnergyCost = down.dashEnergyCost; feel.dashCarry = down.dashCarry;
+                feel.dashDrift = down.dashDrift;
+            }
+            else {
+                sol::optional<sol::table> hh = (*m_lua)["inventory"]["heavy_heavy"];
+                feel.dashDistancePx *= hh ? (*hh)["distance"].get_or(0.85f) : 0.85f;
+                feel.dashDuration *= hh ? (*hh)["duration"].get_or(1.15f) : 1.15f;
+                feel.dashRecovery *= hh ? (*hh)["recovery"].get_or(1.4f) : 1.4f;
+                feel.dashIframes *= hh ? (*hh)["iframes"].get_or(0.8f) : 0.8f;
+            }
+        }
+        if (playerStats.loadBand >= 2)
+            loadThrust = std::clamp((*m_lua)["inventory"]["overload_thrust"].get_or(0.5f), 0.1f, 1.f);
+
         if (refit) {
             rotationSpeed *= kit.agilityScale;
             regenRate *= kit.regenScale * feel.regen;
             dashCost = feel.dashEnergyCost;
         }
+        // ---- Fitted gear (6.4: InventorySystem writes playerStats.gear) ----
+        {
+            const GearMods& g = playerStats.gear;
+            loadThrust *= g.thrustMul;
+            multiplier *= g.turboPowerMul;
+            drainRate *= g.turboDrainMul;
+            rotationSpeed *= g.turnMul;
+            regenRate *= g.regenMul;
+            dashCost *= g.dashCostMul;
+            dashVel *= g.dashDistMul;
+            feel.dashDistancePx *= g.dashDistMul;
+            feel.dashIframes *= g.iframesMul;
+            feel.poise *= g.poiseMul;
+            feel.tumble *= g.staggerMul;
+        }
+        // Fusion energy cell on the belt: faster regen for a while.
+        if (playerStats.regenBoostTimer > 0.f) regenRate *= std::max(1.f, playerStats.regenBoost);
         else {
             // Legacy dash owns its cooldown from Lua; a refit dodge sets it
             // per burst (duration + recovery) so the HUD and flash stay right.
@@ -132,9 +177,12 @@ public:
             playerStats.poiseDelay = feel.poiseDelay;
             playerStats.knockbackScale = feel.knockback;
             playerStats.tumbleScale = feel.tumble;
-            playerStats.damageTakenScale = 1.f - feel.damageReduction;
             playerStats.hyperarmorDamageScale = 1.f - feel.hyperarmorReduction;
         }
+        // Armour: the class's own reduction and the plating's resistance stack
+        // multiplicatively, capped at 45 % together (the STATS panel's number).
+        playerStats.damageTakenScale = std::max(0.55f,
+            (1.f - (refit ? feel.damageReduction : 0.f)) * (1.f - std::clamp(playerStats.gear.resist, 0.f, 0.6f)));
         playerStats.hyperarmor = refit && feel.hyperarmor > 0.5f && playerStats.dashTimer > 0.f;
         if (playerStats.poiseHitFlash > 0.f)   playerStats.poiseHitFlash -= dt;
         if (playerStats.poiseBreakFlash > 0.f) playerStats.poiseBreakFlash -= dt;
@@ -143,7 +191,7 @@ public:
             playerStats.poise = std::min(playerStats.poiseMax, playerStats.poise + playerStats.poiseRegen * dt);
 
         float parryWindow = (*m_lua)["parry_window"].get_or(0.2f)
-            * (refit ? feel.parryWindow : 1.f);
+            * (refit ? feel.parryWindow : 1.f) * playerStats.gear.parryWindowMul;
         float parryAnimDuration = (*m_lua)["parry_anim_duration"].get_or(0.6f);
         float parryCooldownTime = (*m_lua)["parry_cooldown"].get_or(2.0f);
         playerStats.parryMaxCooldown = parryCooldownTime;
@@ -332,7 +380,8 @@ public:
             // Turbo is the drives at full burn -- RCS does not contribute, so a
             // flat wide stern out-sprints a ship of angled quarter nozzles.
             float finalPower = (refit ? kit.forwardForceN : enginePower) * multiplier
-                * CruiseSystem::turboForce(*m_lua, playerStats.cruise);   // CRUISE: faster turbo
+                * CruiseSystem::turboForce(*m_lua, playerStats.cruise)    // CRUISE: faster turbo
+                * loadThrust;                                              // OVERLOADED: half
             b2Body_ApplyForceToCenter(phys.bodyId,
                 { std::cos(noseRad) * finalPower, std::sin(noseRad) * finalPower },
                 true);
@@ -369,6 +418,7 @@ public:
                     force = std::max(authority, kit.rcsForceN * rcfg("rcs_scale", 1.0f)) * repairK;
                     m_fwdThrottle = std::max(0.f, -ly);
                 }
+                force *= loadThrust;
 
                 b2Body_ApplyForceToCenter(phys.bodyId, { ux * force, uy * force }, true);
             }
@@ -409,6 +459,13 @@ public:
                                                    v.y - playerStats.dashDir.y * cut });
             }
             playerStats.dashDriftTimer -= dt;
+        }
+
+        // OVERLOADED: no dodge at all. The HUD says so; the press gets the
+        // same dry click an empty tank does, so it never feels like a bug.
+        if (dashPressedThisFrame && playerStats.loadBand >= 2) {
+            m_em->sfxUi("player.energy.dry");
+            dashPressedThisFrame = false;
         }
 
         if (dashPressedThisFrame &&

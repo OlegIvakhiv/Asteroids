@@ -186,7 +186,7 @@ public:
         if (!m_em) return;
 
         const bool live = (state == GameState::Playing || state == GameState::GameOver);
-        const bool paused = (state == GameState::Paused);
+        const bool paused = (state == GameState::Paused || state == GameState::Inventory);
 
         // ---- Buses: the pause screen muffles and ducks the frozen world;
         //      the terminal silences it. Both glide, never snap. ----

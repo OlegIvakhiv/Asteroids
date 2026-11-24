@@ -99,6 +99,7 @@ struct DevState {
 
     // ---- Requests to SystemManager (consumed there, same frame) ----
     bool requestReloadScripts = false;
+    bool requestStockHold = false;      ///< STOCK THE HOLD: test gear into the cargo hold
 
     /// Anything keyed by entity id must go on restart: ids restart at 1, so a
     /// stale "AI off" would land on an unrelated unit in the next run.

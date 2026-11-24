@@ -809,6 +809,10 @@ public:
             }
             em.healths.back().kitChance = config["kit_chance"].get_or(0.f);
             em.healths.back().beaconChance = config["beacon_chance"].get_or(0.f);
+            em.healths.back().itemChance = config["item_chance"].get_or(0.f);
+            em.healths.back().itemCount = static_cast<std::uint8_t>(std::clamp(config["item_count"].get_or(1), 1, 8));
+            em.healths.back().itemMinTier = static_cast<std::uint8_t>(std::clamp(config["item_min_tier"].get_or(1) - 1, 0, 4));
+            em.healths.back().itemFaction = config["item_faction"].get_or(std::string()) == "RAKSHARI" ? 1 : 0;
             em.healths.back().indestructible = config["indestructible"].get_or(false);
 
             // Per-type core, falling back to the global visual so nothing
@@ -1230,6 +1234,35 @@ public:
 
 
 
+    /**
+     * @brief Re-dress an enemy round as a SCRAP PELLET: one of three jagged
+     * hot-orange chunks (the Gutter Flak look), at a random turn, so a blast
+     * reads as a handful of junk. Every shotgun-type attack uses it: the
+     * Barge's shotgun, the Bloodseeker's suppression cone, the Dreadnought's
+     * blast and sectors. Same damage, speed, count and range as before.
+     * Shapes: the Scrap Rounds board (drawn at 5x), centred, 1/5 scale.
+     */
+    static void scrapPellet(BulletComponent& b, sf::ConvexShape& sh, float scale = 1.2f) {
+        static const sf::Vector2f kShapes[3][6] = {
+            { { -2.25f, -2.05f }, { 0.75f, -3.05f }, { 3.25f, -0.55f }, { 2.25f, 2.45f }, { -1.25f, 2.75f }, { -2.75f, 0.45f } },
+            { { -0.92f, -3.63f }, { 2.98f, -1.15f }, { 2.24f, 2.31f }, { -1.08f, 2.69f }, { -3.22f, -0.21f }, { 0.f, 0.f } },
+            { { -1.78f, -2.69f }, { 1.04f, -2.93f }, { 3.40f, -0.29f }, { 1.54f, 2.71f }, { -1.28f, 2.95f }, { -2.94f, 0.25f } },
+        };
+        static const int kCount[3] = { 6, 5, 6 };
+        const int k = rand() % 3;
+        const float a = (rand() % 628) / 100.f, c = std::cos(a), s = std::sin(a);
+        sh.setPointCount(static_cast<size_t>(kCount[k]));
+        for (int p = 0; p < kCount[k]; ++p) {
+            const sf::Vector2f v = kShapes[k][p] * scale;
+            sh.setPoint(static_cast<size_t>(p), { v.x * c - v.y * s, v.x * s + v.y * c });
+        }
+        sh.setFillColor(sf::Color(255, 130, 40));
+        sh.setOutlineThickness(1.0f);
+        sh.setOutlineColor(sf::Color(170, 55, 20));
+        b.molten = 0;
+        b.scrap = static_cast<uint8_t>(k + 1);
+    }
+
     uint32_t createEnemyBullet(EntityManager& em, sf::Vector2f pos, sf::Vector2f velocity, float angle, uint32_t ownerEntityId, sol::state& lua, b2WorldId worldId, const sol::table& cfg) {
         uint32_t entityId = em.nextEntityId++;
 
@@ -1287,16 +1320,23 @@ public:
         em.enemies.push_back({});
         em.players.push_back({});
 
-        // Visual: elongated orange diamond � clearly enemy origin
+        // Visual: the Rakshari MOLTEN IRON BOLT. They don't fire plasma (no
+        // factories, no precision parts): the gun pours molten scrap into a
+        // spindle mould, so the round keeps a sharp diamond -- a dark crust
+        // round a still-glowing core. It cools in flight (WeaponSystem).
+        // Callers that fire something else (the Barge slug, the lancer, the
+        // scrap pellets) re-dress it and clear `molten`.
         RenderComponent rc;
         rc.shape.setPointCount(4);
         rc.shape.setPoint(0, { 0,  -12 });
         rc.shape.setPoint(1, { 2.5f, 0 });
         rc.shape.setPoint(2, { 0,   12 });
         rc.shape.setPoint(3, { -2.5f, 0 });
-        rc.shape.setFillColor(sf::Color(255, 120, 0));
-        rc.shape.setOutlineThickness(1.5f);
-        rc.shape.setOutlineColor(sf::Color(255, 60, 0, 200));
+        rc.shape.setFillColor(sf::Color(255, 150, 50));
+        rc.shape.setOutlineThickness(1.8f);
+        rc.shape.setOutlineColor(sf::Color(130, 40, 22, 235));
+        em.bullets.back().molten = 1;
+        em.bullets.back().life0 = lifetime;
 
         em.renders.push_back(rc);
         em.entityIdMap[entityId] = em.transforms.size() - 1;

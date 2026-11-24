@@ -4403,13 +4403,9 @@ private:
             sh.setFillColor(sf::Color(250, 240, 222));
             sh.setOutlineThickness(2.0f);
             sh.setOutlineColor(shotRed(235));
+            b.molten = 0;           // stolen plasma tech, not cast scrap
         }
-        else {
-            sh.setPoint(0, { 0.f, -9.f });
-            sh.setPoint(1, { 2.2f, 0.f });
-            sh.setPoint(2, { 0.f, 9.f });
-            sh.setPoint(3, { -2.2f, 0.f });
-        }
+        else EntityFactory::scrapPellet(b, sh);   // the suppression cone: a wedge of scrap
     }
 
     bool updateRangeAttack(float dt, TransformComponent& tf, EnemyComponent& ec, b2BodyId bodyId,

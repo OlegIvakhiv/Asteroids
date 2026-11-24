@@ -379,6 +379,10 @@ sounds = {
     ["player.repair.pickup"] = { files = { "sfx/player.repair.pickup.wav" },
         gain = 0.60, max_voices = 1, priority = 2 },  -- Repair kit picked up: clank + bright note (0.4 s)
 
+    -- Player · deflector shield (6.4; placeholder reuses the repair fizz) -----
+    ["player.shield.break"] = { files = { "sfx/player.repair.break.wav" },
+        gain = 0.70, max_voices = 1, priority = 2, min_interval = 0.3 },  -- The shield popped
+
     -- HUD · points of interest (synth placeholders) ---------------------------
     ["hud.poi.discovered"] = { files = { "sfx/hud.poi.discovered.wav" },
         gain = 0.45, max_voices = 1, priority = 3, min_interval = 0.4 },  -- A POI went on the map: ping + two tones (0.75 s)

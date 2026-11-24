@@ -128,6 +128,31 @@ public:
             /*iframe*/ hp.invulTimer > 0.f);
         y += 30.f;
 
+        // ---- Deflector shield (6.4): a strip under the hull bar ----
+        // Cyan = a regenerating shield, bronze = the Scrap Bulwark. White
+        // flash on a soaked hit; popped, it blinks red until break recovery
+        // ends. The number is what's left.
+        if (ps.gear.shieldKind != 0 && ps.gear.shieldCap > 0.f) {
+            const float sr = clamp01(ps.shield / ps.gear.shieldCap);
+            const bool bulwark = ps.gear.shieldKind == 2;
+            const sf::Color base = bulwark ? sf::Color(214, 150, 92) : sf::Color(90, 210, 255);
+            sf::Color sc = (ps.shieldHitFlash > 0.f) ? sf::Color(240, 252, 255) : base;
+            if (!bulwark && ps.shieldDelayT > 0.f && sr < 0.999f) sc.a = 170;   // waiting to regen
+            quad(x, y - 3.f, 260.f, 7.f, sf::Color(14, 26, 34, 220), 5.f);
+            if (sr > 0.001f) quad(x, y - 3.f, 260.f * sr, 7.f, sc, 5.f);
+            if (ps.shield <= 0.f && (ps.shieldBreakT > 0.f || ps.shieldBreakFlash > 0.f)) {
+                const float f = 0.5f + 0.5f * std::sin(m_time * 14.f);
+                quad(x, y - 3.f, 260.f, 7.f, sf::Color(255, 60, 40, static_cast<uint8_t>(60 + 90 * f)), 5.f);
+            }
+            if (m_font) {
+                char sb[24];
+                std::snprintf(sb, sizeof sb, "%.0f", std::ceil(ps.shield));
+                ui::label(*m_window, m_font, x + 270.f, y - 7.f, sb, 11,
+                    ps.shield <= 0.f ? sf::Color(255, 110, 90) : base);
+            }
+            y += 10.f;
+        }
+
         // ---- Poise: thin amber strip under the hull bar, only if the class has any ----
         // White when it just absorbed a hit, red when it just broke. Reading it
         // is the whole skill of a heavy: "can I eat this one?"
@@ -176,7 +201,9 @@ public:
             if (ps.dodgeChain > 1) std::snprintf(vb, sizeof(vb), "%s x%d", what, ps.dodgeChain);
             else                   std::snprintf(vb, sizeof(vb), "%s", what);
             const sf::Color pc = ps.livery.paint.dodge;
-            ui::label(*m_window, m_font, x + 282.f, y - 3.f, vb, 15,
+            // In a run the belt sits right of the bars, so the verdict goes past it.
+            const float vx = (m_level && m_level->active) ? 830.f : x + 282.f;
+            ui::label(*m_window, m_font, vx, y - 3.f, vb, 15,
                 ui::alpha(sf::Color(pc.r, pc.g, pc.b), a));
         }
         y += 20.f;
@@ -222,8 +249,7 @@ public:
         // SCRAP
         // ================================================================
         m_layout.scrap = { { x, y }, { 140.f, 34.f } };
-        drawScrap(x, y);
-        if (m_level && m_level->active) drawKits(x + 150.f, y, ps);
+        drawScrap(x, y);   // repair kits moved to the belt (InventorySystem::drawHud)
         y += 42.f;
 
         // ================================================================
@@ -518,26 +544,6 @@ private:
     }
     float m_qteOpen = 0.f;          // 0..1 smooth expansion of QTE widget
     levelgen::LevelState* m_level = nullptr;
-
-    /// Repair kits beside the scrap: a yellow cross, the count, the key.
-    /// The cross pulses while a kit is running.
-    void drawKits(float x, float y, const PlayerComponent& ps) {
-        const bool any = ps.repairKits > 0;
-        const float k = ps.repairing ? (0.5f + 0.5f * std::sin(m_time * 7.f)) : 0.f;
-        const sf::Color c = ps.repairing ? sf::Color(255, static_cast<uint8_t>(215 + 40 * k), 90)
-            : any ? sf::Color(255, 210, 70) : sf::Color(110, 100, 80);
-        const float cx = x + 12.f, cy = y + 17.f, a = 9.f + 2.f * k, b = 3.2f;
-        sf::RectangleShape h({ a * 2.f, b * 2.f }), v({ b * 2.f, a * 2.f });
-        h.setOrigin({ a, b }); v.setOrigin({ b, a });
-        h.setPosition({ cx, cy }); v.setPosition({ cx, cy });
-        h.setFillColor(c); v.setFillColor(c);
-        m_window->draw(h); m_window->draw(v);
-        if (!m_font) return;
-        ui::label(*m_window, m_font, x + 28.f, y + 3.f, "x" + std::to_string(ps.repairKits), 22,
-            any ? sf::Color(255, 230, 150) : sf::Color(130, 120, 100));
-        ui::label(*m_window, m_font, x + 66.f, y + 9.f, ps.repairing ? "REPAIRING" : "Q", 11,
-            ps.repairing ? c : sf::Color(150, 150, 158));
-    }
 
     /**
      * @brief The exploration tag under the scrap counter.

@@ -321,6 +321,7 @@ private:
         // Same for sound: the feed and doctrine raise it like the real game,
         // and nobody plays it yet. Cleared so it cannot pile up.
         m_em.sounds.clear();
+        m_em.lootRequests.clear();   // nor its loot
         return dt;
     }
 
