@@ -191,6 +191,8 @@ public:
         // Class feel for this frame: armour, shoulder bash, ramming.
         m_feel = ship::classFeelFor(*m_lua, m_em->players[playerIdx].kit);
         m_gear = m_em->players[playerIdx].gear;   // 6.4: fitted gear
+        m_fxDmg = m_em->players[playerIdx].fxDmgMul;   // 6.7: Hollow Heart, Gland, Rage
+        m_fxBits = m_em->players[playerIdx].fx;
         if (m_em->healths[playerIdx].cheapInvulTimer > 0)
             m_em->healths[playerIdx].cheapInvulTimer -= dt;
         if (m_em->players[playerIdx].dodgeVerdictFlash > 0.f)
@@ -380,7 +382,7 @@ public:
                     sf::Vector2f hitVel = m_em->transforms[bulletIdx].velocity;
 
                     // ---- THE FIX: damage comes from the projectile ----
-                    const float dmg = blt.damage * blt.damageMultiplier;
+                    const float dmg = blt.damage * blt.damageMultiplier * m_fxDmg;
 
                     if (targetType == BodyType::Bullet) {
                         // Ordnance is settled in the block above; nothing to
@@ -389,6 +391,7 @@ public:
                     }
                     else if (targetType == BodyType::Asteroid) {
                         m_em->healths[targetIdx].currentHp -= dmg;
+                        if (!blt.isEnemyBullet) m_em->fxHitPts.push_back(m_em->transforms[targetIdx].position);   // Grave Magnet (6.8b)
                         applyKnockback(targetIdx, hitVel, blt.knockback);
                         m_em->healths[targetIdx].hitFlash = 0.16f;
 
@@ -429,6 +432,10 @@ public:
                         }
 
                         m_em->healths[targetIdx].currentHp -= dmg;
+                        m_em->fxDealt += dmg;
+                        m_em->fxHitPts.push_back(m_em->transforms[targetIdx].position);   // Grave Magnet (6.8b)
+                        if (blt.isReflected) m_em->healths[targetIdx].trophyMark = 2.f;   // Trophy Rig
+                        if (blt.isRiftBolt && (m_fxBits & fx::RIFT_SIPHON)) riftSplash(m_em->transforms[targetIdx].position, targetIdx, dmg);
                         applyKnockback(targetIdx, hitVel, blt.knockback);
                         m_em->enemies[targetIdx].hitFlashTimer = 0.18f;
                         m_em->healths[targetIdx].hitFlash = 0.18f;
@@ -683,13 +690,18 @@ public:
                     }
                     else if (otherType == BodyType::Enemy && !isRamInvulnerable(otherIdx)
                         && !isBashCommitted(otherIdx)) {
-                        m_em->healths[otherIdx].currentHp -= dealt;
+                        m_em->healths[otherIdx].currentHp -= dealt * m_fxDmg * ripBarbs(otherIdx);
+                        m_em->fxDealt += dealt * m_fxDmg;
+                        m_em->fxMelee += dealt * m_fxDmg;
+                        m_em->healths[otherIdx].trophyMark = 2.f;   // Trophy Rig: melee kills count
+                        m_em->fxHitPts.push_back(op);               // Grave Magnet
                         m_em->enemies[otherIdx].hitFlashTimer = 0.2f;
                         m_em->enemies[otherIdx].timesHit += 1;
                         m_em->enemies[otherIdx].provoke();
                         sf::Vector2f dir = op - m_em->transforms[playerIdx].position;
                         staggerEnemy(otherIdx, dir, 380.f + over * 25.f,
                             std::clamp(over / 20.f, 0.15f, 0.5f));
+                        meleeImpact(playerIdx, 0.4f);   // 6.8b: stop, bounce, i-frames: never exposed after a hit
                     }
                 }
 
@@ -872,8 +884,10 @@ public:
                                 default: tierMult = wcfg("kinetic_tier_small", 0.38f); break;
                                 }
 
-                                const float dmg = base * tierMult * speedF * m_gear.kineticMul;
+                                const float dmg = base * tierMult * speedF * m_gear.kineticMul * m_fxDmg;
                                 m_em->healths[enIdx].currentHp -= dmg;
+                                m_em->fxDealt += dmg;
+                                m_em->healths[enIdx].trophyMark = 2.f;   // Trophy Rig: a kinetic hit
                                 m_em->enemies[enIdx].hitFlashTimer = 0.22f;
                                 m_em->enemies[enIdx].provoke();   // parried or rift-hijacked: the player threw it
 
@@ -1091,6 +1105,7 @@ public:
                         const auto& ec = m_em->enemies[i];
                         // The run's record (BountySystem: word gets around).
                         ++m_em->runKills;
+                        if (m_em->healths[i].trophyMark > 0.f) ++m_em->fxTrophyKills;   // Trophy Rig
                         if (m_registry) if (const auto* kd = m_registry->byId(ec.archetype)) m_em->bountyHeat += std::max(1, kd->threatCost);
                         dropScrap(i, static_cast<int>(std::round(enemyScrap(i) * ec.lootScale)));
                         // Beacon maps: `beacon_drop` on the archetype (enemy.lua),
@@ -1195,6 +1210,8 @@ private:
 
     ship::ClassFeel m_feel;   ///< This frame's class feel for the player
     GearMods m_gear;          ///< This frame's fitted-gear modifiers (6.4)
+    float m_fxDmg = 1.f;      ///< This frame's gear-effect damage multiplier (6.7)
+    std::uint32_t m_fxBits = 0;   ///< the player's fx:: bits this frame (6.8b)
 
     /// Lua `visuals` table, cached per config epoch (see LuaConfig.hpp).
     luacfg::Table m_cfgVisuals{ "visuals" };
@@ -1245,6 +1262,79 @@ private:
      * Only the second is readable at a glance, and the recovery window is where
      * the damage they wanted to deal is meant to go.
      */
+    /**
+     * @brief Spiked Ram thorns (6.7): part of a melee hit the player took
+     *        (ram, bash) goes back into the attacker.
+     */
+    void thorns(size_t att, float taken) {
+        if (m_gear.thorns <= 0.f || taken <= 0.f || att >= m_em->healths.size()) return;
+        const float back = taken * m_gear.thorns;
+        m_em->healths[att].currentHp -= back;
+        m_em->healths[att].hitFlash = 0.2f;
+        if (att < m_em->enemies.size()) m_em->enemies[att].hitFlashTimer = 0.2f;
+        const sf::Vector2f p = m_em->transforms[att].position;
+        for (int n = 0; n < 10; ++n) {
+            const float a = (rand() % 628) / 100.f;
+            m_em->particles.push_back({ p, sf::Vector2f(std::cos(a), std::sin(a)) * static_cast<float>(120 + rand() % 200),
+                sf::Color(210, 86, 43, 230), 0.3f, 0.3f, 3.f });
+        }
+        m_em->spawnShockRing(p, 5.f, 40.f, 0.18f, sf::Color(210, 86, 43), 3.f, 230.f);
+    }
+
+    /**
+     * @brief Barb Thrower (6.6): a melee hit on a barbed hull. Returns the
+     *        damage multiplier (+barbBonus per barb) and rips them all out
+     *        for barbRip each, with a spray of rust.
+     */
+    float ripBarbs(size_t j) {
+        auto& hp = m_em->healths[j];
+        if (hp.barbs == 0) return 1.f;
+        const float k = 1.f + hp.barbBonus * hp.barbs;
+        hp.currentHp -= hp.barbRip * hp.barbs;
+        const sf::Vector2f p = m_em->transforms[j].position;
+        for (int n = 0; n < 6 + 3 * hp.barbs; ++n) {
+            const float a = (rand() % 628) / 100.f;
+            m_em->particles.push_back({ p, sf::Vector2f(std::cos(a), std::sin(a)) * static_cast<float>(160 + rand() % 220),
+                (rand() % 2) ? sf::Color(214, 120, 70, 230) : sf::Color(160, 40, 30, 230), 0.35f, 0.35f, 3.f });
+        }
+        m_em->spawnShockRing(p, 6.f, 46.f, 0.2f, sf::Color(214, 110, 60), 3.f, 230.f);
+        m_em->sfx("player.bash.perfect", p, 0.6f, 1.15f);
+        hp.barbs = 0;
+        return k;
+    }
+
+    /**
+     * @brief 6.8b: after a ram hit the ship stops dead and bounces back
+     *        slightly (-20 % of its speed, reversed) with impact i-frames, so
+     *        landing a melee hit never leaves you exposed.
+     */
+    void meleeImpact(size_t playerIdx, float iframes) {
+        const b2BodyId pb = m_em->physics[playerIdx].bodyId;
+        if (b2Body_IsValid(pb)) {
+            const b2Vec2 v = b2Body_GetLinearVelocity(pb);
+            b2Body_SetLinearVelocity(pb, { -v.x * 0.2f, -v.y * 0.2f });
+        }
+        m_em->healths[playerIdx].invulTimer = std::max(m_em->healths[playerIdx].invulTimer, iframes);
+    }
+
+    /// Rift Amplifier (6.8b): a direct Rift hit splashes half its damage on
+    /// every other ship and rock within 140 px.
+    void riftSplash(sf::Vector2f at, size_t hitIdx, float dmg) {
+        const float R = vcfg("rift_amp_splash_radius", 140.f);
+        for (size_t j = 0; j < m_em->physics.size() && j < m_em->healths.size(); ++j) {
+            if (j == hitIdx) continue;
+            BodyUserData* ud = bodyUD(m_em->physics[j].bodyId);
+            if (!ud || (ud->type != BodyType::Enemy && ud->type != BodyType::Asteroid)) continue;
+            if (m_em->healths[j].currentHp <= 0.f || m_em->healths[j].indestructible) continue;
+            const sf::Vector2f d = m_em->transforms[j].position - at;
+            if (d.x * d.x + d.y * d.y > R * R) continue;
+            m_em->healths[j].currentHp -= dmg * 0.5f;
+            m_em->healths[j].hitFlash = 0.2f;
+            if (ud->type == BodyType::Enemy) { m_em->enemies[j].provoke(); m_em->enemies[j].hitFlashTimer = 0.2f; m_em->fxDealt += dmg * 0.5f; }
+        }
+        m_em->spawnShockRing(at, 10.f, R, 0.3f, sf::Color(200, 120, 255), 5.f, 240.f);
+    }
+
     bool isRamInvulnerable(size_t idx) const {
         return idx < m_em->enemies.size() &&
             m_em->enemies[idx].ramState == RamState::Charge;
@@ -1290,7 +1380,7 @@ private:
             if (!perfect) {
                 const bool had = ps.hyperarmor;
                 ps.hyperarmor = true;
-                m_em->damagePlayer(playerIdx, acfg(enIdx, "ram_damage", 95.f));
+                thorns(enIdx, m_em->damagePlayer(playerIdx, acfg(enIdx, "ram_damage", 95.f)));
                 ps.hyperarmor = had;
             }
 
@@ -1301,8 +1391,14 @@ private:
             ec.ramCooldown = std::max(ec.ramCooldown, acfg(enIdx, "ram_cooldown", 15.f));
         }
 
-        m_em->healths[enIdx].currentHp -= m_feel.shoulderDamage * (breaksCharge ? m_feel.shoulderCounter : 1.f)
-            * m_gear.meleeMul;
+        {
+            const float sd = m_feel.shoulderDamage * (breaksCharge ? m_feel.shoulderCounter : 1.f) * m_gear.meleeMul * m_fxDmg;
+            m_em->healths[enIdx].currentHp -= sd * ripBarbs(enIdx);
+            m_em->fxDealt += sd;
+            m_em->fxMelee += sd;
+            m_em->healths[enIdx].trophyMark = 2.f;   // Trophy Rig: melee kills count
+            m_em->fxHitPts.push_back(m_em->transforms[enIdx].position);   // Grave Magnet
+        }
         ec.hitFlashTimer = 0.25f;
         ec.timesHit += 2;
         ec.provoke();
@@ -1315,6 +1411,7 @@ private:
         ps.dashDriftTimer = 0.f;
         b2Body_SetBullet(pb, false);
         b2Body_SetLinearVelocity(pb, { -ps.dashDir.x * 140.f / SCALE, -ps.dashDir.y * 140.f / SCALE });
+        m_em->healths[playerIdx].invulTimer = std::max(m_em->healths[playerIdx].invulTimer, 0.25f);   // 6.8b impact i-frames
 
         const sf::Vector2f ep = m_em->transforms[enIdx].position;
         const sf::Vector2f contact = m_em->transforms[playerIdx].position + (ep - m_em->transforms[playerIdx].position) * 0.55f;
@@ -1585,7 +1682,13 @@ private:
         // ---- Stun resistance, separate from stagger resistance ----
         const float stunResist = std::clamp(acfg(otherIdx, "stun_resist", 0.f), 0.f, 1.f);
 
-        m_em->healths[otherIdx].currentHp -= reflectDamage;
+        // 6.8b: the parry hit is MELEE: melee rolls, Bloodrage, barbs, Dread.
+        const float parryHit = reflectDamage * m_gear.meleeMul * m_fxDmg;
+        m_em->healths[otherIdx].currentHp -= parryHit * ripBarbs(otherIdx);
+        m_em->fxDealt += parryHit;
+        m_em->fxMelee += parryHit;
+        m_em->healths[playerIdx].invulTimer = std::max(m_em->healths[playerIdx].invulTimer, 0.25f);   // impact i-frames
+        m_em->healths[otherIdx].trophyMark = 2.f;   // Trophy Rig: a parry hit
         m_em->healths[otherIdx].hitFlash = 0.2f;
         m_em->healths[otherIdx].stunTimer = stunDuration * (1.f - stunResist);
         m_em->enemies[otherIdx].provoke();
@@ -1684,7 +1787,7 @@ private:
             ec.bashCooldown = std::max(ec.bashCooldown, acfg(i, "bash_hit_cooldown", 2.0f));
             ec.ramCooldown = std::max(ec.ramCooldown, acfg(i, "hit_confirm_cooldown", 0.f));
 
-            m_em->damagePlayer(playerIdx, acfg(i, "bash_damage", 30.f));
+            thorns(i, m_em->damagePlayer(playerIdx, acfg(i, "bash_damage", 30.f)));
             php.invulTimer = acfg(i, "bash_iframes", 0.5f);
 
             m_em->staggerPlayer(playerIdx, ec.bashDir,
@@ -2072,7 +2175,7 @@ private:
         ec.ramChainLeft = 0;
         ec.bashCooldown = std::max(ec.bashCooldown, acfg(enIdx, "hit_confirm_cooldown", 0.f));
 
-        m_em->damagePlayer(playerIdx, acfg(enIdx, "ram_damage", 95.f));
+        thorns(enIdx, m_em->damagePlayer(playerIdx, acfg(enIdx, "ram_damage", 95.f)));
         php.invulTimer = acfg(enIdx, "ram_iframes", 1.0f);
 
         const sf::Vector2f pPos = m_em->transforms[playerIdx].position;

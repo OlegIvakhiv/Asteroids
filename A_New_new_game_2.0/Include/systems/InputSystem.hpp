@@ -147,16 +147,16 @@ public:
         // ---- Fitted gear (6.4: InventorySystem writes playerStats.gear) ----
         {
             const GearMods& g = playerStats.gear;
-            loadThrust *= g.thrustMul;
+            loadThrust *= g.thrustMul * playerStats.fxThrustMul;   // + Trophy, Rage, Fusion choke (6.7)
             multiplier *= g.turboPowerMul;
             drainRate *= g.turboDrainMul;
             rotationSpeed *= g.turnMul;
-            regenRate *= g.regenMul;
+            regenRate *= g.regenMul * playerStats.fxRegenMul;
             dashCost *= g.dashCostMul;
             dashVel *= g.dashDistMul;
             feel.dashDistancePx *= g.dashDistMul;
             feel.dashIframes *= g.iframesMul;
-            feel.poise *= g.poiseMul;
+            feel.poise *= g.poiseMul * playerStats.fxPoiseMul;
             feel.tumble *= g.staggerMul;
         }
         // Fusion energy cell on the belt: faster regen for a while.
@@ -182,7 +182,8 @@ public:
         // Armour: the class's own reduction and the plating's resistance stack
         // multiplicatively, capped at 45 % together (the STATS panel's number).
         playerStats.damageTakenScale = std::max(0.55f,
-            (1.f - (refit ? feel.damageReduction : 0.f)) * (1.f - std::clamp(playerStats.gear.resist, 0.f, 0.6f)));
+            (1.f - (refit ? feel.damageReduction : 0.f)) * (1.f - std::clamp(playerStats.gear.resist, 0.f, 0.6f)))
+            * playerStats.fxTakenMul;   // Bloodrage (6.7): rage costs defence
         playerStats.hyperarmor = refit && feel.hyperarmor > 0.5f && playerStats.dashTimer > 0.f;
         if (playerStats.poiseHitFlash > 0.f)   playerStats.poiseHitFlash -= dt;
         if (playerStats.poiseBreakFlash > 0.f) playerStats.poiseBreakFlash -= dt;
@@ -277,7 +278,10 @@ public:
         if (wantSprint && playerStats.energyDrive > 0 && playerStats.overheatTimer <= 0) {
             playerStats.isTurbo = true;
             // CRUISE: turbo is nearly free while nothing is engaged.
-            playerStats.energyDrive -= drainRate * CruiseSystem::turboDrain(*m_lua, playerStats.cruise) * dt;
+            float drain = drainRate * CruiseSystem::turboDrain(*m_lua, playerStats.cruise) * dt;
+            // Static Hoard (6.8b): turbo draws on the banked charge first.
+            if (playerStats.hoard > 0.f) { const float h = std::min(playerStats.hoard, drain); playerStats.hoard -= h; drain -= h; }
+            playerStats.energyDrive -= drain;
             if (playerStats.energyDrive <= 0) {
                 playerStats.energyDrive = 0;
                 playerStats.overheatTimer = penaltyTime;
@@ -297,6 +301,9 @@ public:
                 playerStats.energyDrive = playerStats.maxEnergyDrive;
             }
         }
+        // Static Hoard (6.7): regen past full is banked (max 40) for the next Heavy.
+        else if (!playerStats.isTurbo && (playerStats.fx & fx::STATIC_HOARD))
+            playerStats.hoard = std::min(40.f, playerStats.hoard + regenRate * dt);
 
         // ====================================================================
         // 6. MOUSE AIM
@@ -319,13 +326,22 @@ public:
         // A hidden-world pilot aims in world space directly (InputRegistry::
         // VirtualPad); only a real player goes through the mouse.
         sf::Vector2f worldPos;
+        bool aimEdge = false;
         if (!InputRegistry::virtualAim(worldPos)) {
             sf::View savedView = m_window->getView();
             m_window->setView(m_gameView ? *m_gameView : savedView);
             sf::Vector2i mousePos = sf::Mouse::getPosition(*m_window);
             worldPos = m_window->mapPixelToCoords(mousePos);
             m_window->setView(savedView);
+            // 6.8: a cursor on the screen's rim means "past the screen".
+            const sf::Vector2u ws = m_window->getSize();
+            const int rim = static_cast<int>(0.12f * static_cast<float>(std::min(ws.x, ws.y)));
+            aimEdge = mousePos.x < rim || mousePos.y < rim
+                || mousePos.x > static_cast<int>(ws.x) - rim || mousePos.y > static_cast<int>(ws.y) - rim;
         }
+        playerStats.aimWorld = worldPos;   // 6.8: barrels converge on the cursor
+        playerStats.aimValid = true;
+        playerStats.aimEdge = aimEdge;
 
         b2Vec2 b2Pos = b2Body_GetPosition(bodyId);
         sf::Vector2f currentPos(b2Pos.x * SCALE, b2Pos.y * SCALE);
@@ -472,7 +488,7 @@ public:
             playerStats.dashTimer <= 0 &&
             playerStats.dashCooldown <= 0 &&
             playerStats.overheatTimer <= 0 &&
-            playerStats.energyDrive >= dashCost) {
+            playerStats.energyDrive + playerStats.hoard >= dashCost) {   // 6.8b: the Static Hoard can pay
 
             float vx, vy;
             if (dx != 0 || dy != 0) {
@@ -537,7 +553,11 @@ public:
             }
             vx *= 100.f; vy *= 100.f;   // classification below only needs a direction
 
-            playerStats.energyDrive -= dashCost;
+            {   // Static Hoard (6.8b): the banked charge pays first
+                const float h = std::min(playerStats.hoard, dashCost);
+                playerStats.hoard -= h;
+                playerStats.energyDrive -= dashCost - h;
+            }
 
             // ---- Classify the dash relative to the SHIP ----
             // Local +Y points backwards (nose vertex is (0,-30)), so:
@@ -664,7 +684,9 @@ private:
     void stepDash(PlayerComponent& ps, b2BodyId body, float dt) {
         if (dt <= 0.f) return;   // hitstop freeze: hold the velocity, spend no time
         const float T = std::max(0.001f, ps.dashDuration);
-        const float a = ps.dashExitSpeed, b = ps.dashPeakSpeed;
+        // Drift Gyro (6.7): the burst keeps its speed to the end and slides out.
+        const float a = (ps.fx & fx::DRIFT_GYRO) ? std::max(ps.dashExitSpeed, ps.dashPeakSpeed * 0.85f) : ps.dashExitSpeed;
+        const float b = ps.dashPeakSpeed;
         const auto S = [&](float t) { return a * t + (b - a) * (t - t * t / (2.f * T)); };
 
         const float elapsed = T - ps.dashTimer;

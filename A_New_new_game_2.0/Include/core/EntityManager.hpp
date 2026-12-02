@@ -237,6 +237,13 @@ public:
         beaconMaps = 0;
         runKills = 0;
         runScrap = 0;
+        fxDealt = fxMelee = grudgeIn = 0.f;
+        fxTrophyKills = 0;
+        lastBreathFired = false;
+        decoyT = 0.f;
+        fxHitPts.clear();
+        whisperT = whisperMax = 0.f;
+        playerSeenMul = 1.f;
         bountyHeat = 0.f;
 
         timeScale = 1.f;
@@ -391,6 +398,20 @@ public:
     /// ships the player's fight killed, scrap ever picked up, and the heat
     /// those kills raised (threat cost per kill; decays in BountySystem).
     int   runKills = 0;
+    // ---- Gear effects (6.7): what the player did this frame, read and
+    // cleared by GearFxSystem. Dealt = damage the player put on ships and
+    // rocks; melee = the ram / bash share of it. ----
+    float fxDealt = 0.f, fxMelee = 0.f;
+    int   fxTrophyKills = 0;
+    float grudgeIn = 0.f;             ///< Grudge Engine: hull damage held back this frame
+    bool  lastBreathFired = false;    ///< Last Breath Relay went off this frame
+    // Afterimage Coil: a decoy enemies aim at instead of the ship.
+    sf::Vector2f decoyPos;
+    float decoyT = 0.f;
+    // 6.8b
+    std::vector<sf::Vector2f> fxHitPts;   ///< where the player's hits landed this frame (Grave Magnet)
+    float whisperT = 0.f, whisperMax = 0.f; ///< Whisper Lattice: the world is slowed, the ship is not
+    float playerSeenMul = 1.f;            ///< Bloodseeker Gland: enemies see the ship further
     int   runScrap = 0;
     float bountyHeat = 0.f;
 
@@ -847,8 +868,22 @@ public:
                 sfxUi("player.shield.break", 0.9f);
             }
         }
-        const float taken = raw * ps.damageTakenScale;
-        healths[playerIdx].currentHp -= taken;
+        float taken = raw * ps.damageTakenScale;
+        auto& hp = healths[playerIdx];
+        // ---- Grudge Engine (6.7): 60 % is held; damage dealt wins it back ----
+        if ((ps.fx & fx::GRUDGE) && taken > 0.f) {
+            const float held = taken * 0.6f;
+            grudgeIn += held;
+            taken -= held;
+        }
+        // ---- Last Breath Relay (6.7): the first lethal hit of a sector leaves 1 hull ----
+        if ((ps.fx & fx::LAST_BREATH) && !ps.lastBreathUsed && hp.currentHp > 0.f && hp.currentHp - taken <= 0.f) {
+            ps.lastBreathUsed = true;
+            taken = std::max(0.f, hp.currentHp - 1.f);
+            hp.invulTimer = std::max(hp.invulTimer, 5.0f);   // 6.8b: 5 s (GearFxSystem adds energy and heat)
+            lastBreathFired = true;
+        }
+        hp.currentHp -= taken;
         return taken;
     }
 

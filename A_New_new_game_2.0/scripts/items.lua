@@ -59,21 +59,26 @@ loot = {
     carrier = { chance = 0.5, count = 1, min_tier = 2 },
 }
 
--- Rarity. Catalogue numbers are written at Blue; `scale` stretches an upside
--- away from zero (and shrinks a downside). `bonus` = extra stats rolled.
+-- Rarity (6.8, sheet: Rarity). Catalogue numbers are written at GREY, the
+-- stock level: a Grey item is never worse than stock, every tier above is an
+-- upgrade. `scale` = MAIN stats (damage, HP, capacity); `scale2` = SECONDARY
+-- stats (fire rate, projectile speed, range, regen, charge and cooldown,
+-- which get shorter): half the step. A downside never scales, nor does Load.
+-- `bonus` = extra stats rolled, from the item's own slot pool (bonus_pools).
 rarity = {
-    { key = "grey",   name = "JUNK-RIGGED",   rakshari = "",                      color = { 138, 143, 150 }, text = { 164, 169, 176 }, scale = 0.85, bonus = 0 },
-    { key = "bone",   name = "SALVAGE",       rakshari = "",                      color = { 230, 221, 200 }, text = { 230, 221, 200 }, scale = 0.93, bonus = 0 },
-    { key = "blue",   name = "COMBINE ISSUE", rakshari = "",                      color = {  47,  91, 216 }, text = { 127, 156, 242 }, scale = 1.00, bonus = 0 },
-    { key = "red",    name = "HUNTER-GRADE",  rakshari = "BLOODWORK",             color = { 179,  32,  42 }, text = { 236,  90,  98 }, scale = 1.08, bonus = 1 },
-    { key = "purple", name = "VOID-TOUCHED",  rakshari = "VOID-WARPED BLOODWORK", color = { 138,  63, 209 }, text = { 189, 140, 242 }, scale = 1.16, bonus = 2 },
+    { key = "grey",   name = "JUNK-RIGGED",   rakshari = "",                      color = { 138, 143, 150 }, text = { 164, 169, 176 }, scale = 1.00, scale2 = 1.000, bonus = 0 },
+    { key = "bone",   name = "SALVAGE",       rakshari = "",                      color = { 230, 221, 200 }, text = { 230, 221, 200 }, scale = 1.07, scale2 = 1.035, bonus = 0 },
+    { key = "blue",   name = "COMBINE ISSUE", rakshari = "",                      color = {  47,  91, 216 }, text = { 127, 156, 242 }, scale = 1.15, scale2 = 1.075, bonus = 1 },
+    { key = "red",    name = "HUNTER-GRADE",  rakshari = "BLOODWORK",             color = { 179,  32,  42 }, text = { 236,  90,  98 }, scale = 1.25, scale2 = 1.125, bonus = 2 },
+    { key = "purple", name = "VOID-TOUCHED",  rakshari = "VOID-WARPED BLOODWORK", color = { 138,  63, 209 }, text = { 189, 140, 242 }, scale = 1.35, scale2 = 1.175, bonus = 3 },
 }
 
 -- -----------------------------------------------------------------------------
 -- RIG STATS (sheet: Rig Stats). Range per tier: grey, bone, blue, red, purple.
--- A family rig rolls 2 stats from its family. Red/Purple items of ANY slot roll
--- `bonus` extra stats from this whole pool (shield stats only on Deflectors
--- and Ward Tuners). "_cut" stats are reductions: +8 = 8% less.
+-- A family rig rolls 2 stats from its family, and its bonus stats from the
+-- same family. Every other slot rolls its bonus stats from bonus_pools below
+-- (6.8). Family "pool" = no rig rolls it; only the slot pools use it.
+-- "_cut" stats are reductions: +8 = 8% less.
 -- -----------------------------------------------------------------------------
 rig_stats = {
     plasma_dmg       = { family = "cogitator",      tiers = { {2,4}, {4,6}, {6,9}, {9,12}, {12,16} } },
@@ -108,14 +113,55 @@ rig_stats = {
     scrap_gain       = { family = "hunters_charm",  tiers = { {2,3}, {3,5}, {5,7}, {7,10}, {10,13} } },
     load_cap         = { family = "load_frame",     tiers = { {4,6}, {6,9}, {9,12}, {12,15}, {15,18} } },
     cargo            = { family = "cargo_rack",     tiers = { 1, 1, 2, {2,3}, {3,4} } },
+    -- 6.8: slot-pool stats (per-tier values copy the closest existing row)
+    range            = { family = "pool",           tiers = { {4,6}, {6,9}, {9,12}, {12,16}, {16,20} } },   -- = proj_speed
+    heat_cut         = { family = "pool",           tiers = { {3,5}, {5,7}, {7,10}, {10,13}, {13,16} } },   -- = turbo_drain_cut
+    weapon_energy_cut = { family = "pool",          tiers = { {3,5}, {5,7}, {7,10}, {10,13}, {13,16} } },   -- = dash_cost_cut
+    cooldown_cut     = { family = "pool",           tiers = { {3,5}, {5,7}, {7,10}, {10,13}, {13,17} } },   -- = rift_charge_cut
+    shield_break_cut = { family = "pool",           tiers = { {4,6}, {6,9}, {9,12}, {12,15}, {15,18} } },   -- = shield_delay_cut
+    melee            = { family = "pool",           tiers = { {5,8}, {8,12}, {12,16}, {16,21}, {21,27} } }, -- = ram_bash
+    dash_dist        = { family = "pool",           tiers = { {3,5}, {5,7}, {7,10}, {10,13}, {13,16} } },
+}
+
+-- Bonus-stat pools per slot (6.8, sheet: Rules > Bonus stats). Blue rolls 1,
+-- Red 2, Purple 3, never one the item already has. A gun never rolls thrust.
+bonus_pools = {
+    primary   = { "plasma_dmg", "fire_rate", "proj_speed", "range", "heat_cut", "weapon_energy_cut" },
+    heavy     = { "rift_dmg", "rift_charge_cut", "cooldown_cut", "rift_radius", "heat_cut", "weapon_energy_cut" },
+    plating   = { "hull", "resist", "poise", "stagger_cut", "melee", "kinetic" },
+    deflector = { "shield_cap_pct", "shield_regen_pct", "shield_delay_cut", "shield_break_cut" },
+    core      = { "thrust", "turn", "energy_pct", "regen", "turbo_drain_cut", "dash_cost_cut", "dash_dist" },
+}
+
+-- The melee Cores (6.8b, GearFxSystem). One key: key_bindings.ram / ram_alt.
+-- Damage x melee rolls (Spiked Ram, Ram Brace, Bloodrage). Every hit rips barbs.
+melee_cores = {
+    -- Ganked Ram-Drive: the enemies' cyan BASH (Berserker / Maniac / Bloodseeker), scaled to you.
+    bash = { energy = 30, windup = 0.40, coil_speed = 70, lunge_time = 0.19, lunge_speed = 1150,
+             reach = 44,          -- px past the target's hull; the strike lands inside the bash's arc
+             lock_cone = 25, lock_rate = 200,   -- the lunge steers toward a ship in this cone (deg, deg/s)
+             damage = 120, stun = 1.0, knockback = 950,
+             recoil = 160,        -- bounce back off the hit (px/s); 0.4 s impact i-frames
+             recover = 0.30, whiff_recover = 0.50, cooldown = 3.0 },
+    -- Blood Dive Drive: the Berserker / Bloodseeker 3x RAM COMBO, scaled to you.
+    dive = { energy = 40, windup = 0.60, chain_windup = 0.36, links = 3,
+             charge_time = 0.42, charge_speed = 1250, lock_cone = 25, lock_rate = 200,
+             damage = 70, stun = 0.6, knockback = 1000,   -- per ship, per link
+             recover = 0.6, cooldown = 5.0 },
 }
 
 -- slot:     plating | deflector | core | primary | heavy | rig | consumable
 -- origin:   NEUTRAL | STOCK | RAKSHARI | CULTIST | COMBINE
 -- tiers:    { min, max } rarity indices 1..5. Faction gear is red/purple only.
--- stats:    the item's own stats at Blue (or at `stats_at`): {lo, hi} or a fixed number
+-- stats:    the item's own stats at Grey (or at `stats_at`, e.g. Rakshari at Red): {lo, hi} or a fixed number
 -- family:   a rig family (rolls 2 stats from rig_stats)
--- specs:    display-only lines for the Info window (weapons until the weapons stage)
+-- specs:    display-only lines for the Info window
+-- weapon:   how a Primary or Heavy fires (6.5 / 6.6, ArmsSystem). Numbers at Grey (Rakshari: at Red).
+--           Rarity: damage x the main scale; fire rate, speed and fixed ranges
+--           x the secondary scale; charge and cooldown / the secondary scale.
+-- bonus_family: a Named Rig's bonus-stat pool (its sheet family).
+--           Primary kind = bullet | pellets | seeker | arc | chain | flame | beam | needle
+--           Heavy kind   = rail | limpet | grapple | graviton | barb
 -- desc:     the long text for the Info window
 -- icon:     name in assets/ui/items.png (defaults to the key)
 items = {
@@ -191,8 +237,12 @@ items = {
                            desc = "Old tech. The biggest tank and the fastest regen. Below 20% energy it chokes: thrust x0.7 until you refill past 50%. Never run it dry." },
     ganked_ram_drive   = { name = "GANKED RAM-DRIVE",   slot = "core", origin = "RAKSHARI", load = 8, tiers = { 4, 5 }, stats_at = 4,
                            stats = { thrust = 10, turbo_drain_cut = -10, regen = -5 },
-                           line = "Adds a RAM on its own key: windup, charge, smash.",
-                           desc = "Hold LCtrl: 0.6 s windup, 0.45 s charge, 60 damage and a 900 shove; smashes small rocks. 30 energy, 4 s cooldown. No i-frames. Purple chains 2 rams." },
+                           line = "A cyan BASH on its own key (LCtrl / Mouse 4).",
+                           desc = "The Rakshari bash, yours: LCtrl winds up a cyan crescent at the prow, then lunges. The lunge steers onto a ship in front of you; the hit does 120 (melee), stuns 1 s, rips out barbs, and you stop, bounce back and get 0.4 s of i-frames. Smashes small rocks. 30 energy, 3 s cooldown." },
+    blood_dive_drive   = { name = "BLOOD DIVE DRIVE",   slot = "core", origin = "RAKSHARI", load = 8, tiers = { 4, 5 }, stats_at = 4, icon = "ganked_ram_drive",
+                           stats = { thrust = 12, turbo_drain_cut = -10, regen = -5 },
+                           line = "The Berserker's 3x ram combo on its own key (LCtrl / Mouse 4).",
+                           desc = "The Berserker's chained ram, yours: LCtrl winds up the amber glow and lane, then charges; it re-aims at your cursor and charges again, three times. Each link hits every ship in its path for 70 (melee), stuns, shoves and rips out barbs; impact i-frames on every hit. Smashes small rocks. 40 energy, 5 s cooldown." },
 
     -- ---- PRIMARY (LMB) (sheet: Hardpoints) ----
     plasma_repeater    = { name = "PLASMA REPEATER",    slot = "primary", origin = "STOCK", load = 0, stock = true,
@@ -200,62 +250,82 @@ items = {
                            specs = { {"DAMAGE","25"}, {"INTERVAL","0.20 S"}, {"ENERGY / SHOT","6"}, {"HEAT / SHOT","5"}, {"SPEED","800 PX/S"} },
                            desc = "The default primary. No spread, no gimmick. A purple one is a real endgame pick." },
     twin_autocannon    = { name = "TWIN AUTOCANNON",    slot = "primary", origin = "NEUTRAL", load = 3,
-                           specs = { {"DAMAGE","11"}, {"INTERVAL","0.08 S"}, {"ENERGY / SHOT","3"}, {"HEAT / SHOT","3"}, {"SPEED","950 PX/S"} },
-                           line = "Spray: low damage, very high rate.", desc = "Spray and pray. 6 degree spread, low damage, very high rate." },
+                           weapon = { kind = "bullet", damage = 11, interval = 0.08, energy = 3, heat = 3, speed = 950, life = 1.0, spread = 4, knockback = 12, look = "tracer" },
+                           specs = { {"DAMAGE","11"}, {"INTERVAL","0.08 S"}, {"ENERGY / SHOT","3"}, {"HEAT / SHOT","3"}, {"RANGE","~950 PX"} },
+                           line = "Spray: low damage, very high rate.", desc = "Spray and pray. 4 degree spread, low damage, very high rate. About 950 px." },
     flak_scatter       = { name = "FLAK SCATTER",       slot = "primary", origin = "NEUTRAL", load = 4,
-                           specs = { {"DAMAGE","6 x 7"}, {"INTERVAL","0.55 S"}, {"ENERGY / SHOT","10"}, {"HEAT / SHOT","12"} },
-                           line = "Basic shotgun, 25 degree cone.", desc = "A basic shotgun: 25 degree cone, point-blank." },
+                           weapon = { kind = "pellets", pellets = 9, damage = 9, interval = 0.50, energy = 10, heat = 12, speed = 900, life = 0.55, cone = 22, knockback = 22, look = "pellet" },
+                           specs = { {"DAMAGE","9 x 9"}, {"INTERVAL","0.50 S"}, {"ENERGY / SHOT","10"}, {"HEAT / SHOT","12"}, {"RANGE","~500 PX"} },
+                           line = "Basic shotgun, 22 degree fan.", desc = "A basic shotgun: 22 degree fan, about 500 px. Short reach, big damage up close." },
     breacher_slug      = { name = "BREACHER SLUG",      slot = "primary", origin = "NEUTRAL", load = 5,
-                           specs = { {"DAMAGE","55"}, {"INTERVAL","0.75 S"}, {"ENERGY / SHOT","10"}, {"HEAT / SHOT","14"}, {"SPEED","1600 PX/S"} },
+                           weapon = { kind = "bullet", damage = 70, interval = 0.70, energy = 10, heat = 14, speed = 1800, life = 0.8, stun = 0.35, knockback = 480, look = "slug", no_yaw = true },
+                           specs = { {"DAMAGE","70"}, {"INTERVAL","0.70 S"}, {"ENERGY / SHOT","10"}, {"HEAT / SHOT","14"}, {"SPEED","1800 PX/S"} },
                            line = "Fast heavy slug that staggers.", desc = "A fast, heavy slug. Lands before enemies can sidestep and staggers them. Few shots, each one hurts." },
     seeker_pod         = { name = "SEEKER POD",         slot = "primary", origin = "NEUTRAL", load = 4,
-                           specs = { {"DAMAGE","30 + 20 BLAST"}, {"INTERVAL","0.60 S"}, {"ENERGY / SHOT","10"}, {"HEAT / SHOT","10"} },
+                           weapon = { kind = "seeker", damage = 30, blast_radius = 70, blast_damage = 20, interval = 0.50, energy = 10, heat = 10, speed = 600, top_speed = 950, turn = 240, life = 3.0, lock_range = 1100, lock_cone = 70 },
+                           specs = { {"DAMAGE","30 + 20 BLAST"}, {"INTERVAL","0.50 S"}, {"ENERGY / SHOT","10"}, {"HEAT / SHOT","10"} },
                            line = "Homing rockets.", desc = "Homing rockets on the Maniac's rocket logic: fuse and contact blast." },
     arc_caster         = { name = "ARC CASTER",         slot = "primary", origin = "NEUTRAL", load = 3,
-                           specs = { {"DAMAGE","16"}, {"INTERVAL","0.45 S"}, {"ENERGY / SHOT","9"}, {"HEAT / SHOT","9"} },
-                           line = "Crescent wave through everything. Anti-horde.", desc = "A crescent energy wave, about 120 px wide, that passes through everything and hits each target once." },
+                           weapon = { kind = "arc", damage = 24, interval = 0.40, energy = 9, heat = 9, speed = 900, life = 1.2, width = 140, width_end = 240, knockback = 50 },
+                           specs = { {"DAMAGE","24"}, {"INTERVAL","0.40 S"}, {"ENERGY / SHOT","9"}, {"HEAT / SHOT","9"}, {"RANGE","~1080 PX"} },
+                           line = "Crescent wave through everything. Anti-horde.", desc = "A crescent energy wave that widens from 140 to 240 px as it flies, passes through everything and hits each target once. The zone-clearer." },
     chain_coil         = { name = "CHAIN COIL",         slot = "primary", origin = "NEUTRAL", load = 3,
-                           specs = { {"DAMAGE","18"}, {"INTERVAL","0.30 S"}, {"RANGE","380 PX"}, {"JUMPS","2 AT 70%"} },
-                           line = "Instant lightning; jumps to 2 more targets.", desc = "An instant lightning bolt. Jumps to 2 more targets within 160 px." },
+                           weapon = { kind = "chain", damage = 26, interval = 0.30, energy = 8, heat = 7, range = 600, aim_cone = 45, jumps = 3, jump_falloff = 0.8, jump_range = 220, stun = 0.08 },
+                           specs = { {"DAMAGE","26"}, {"INTERVAL","0.30 S"}, {"RANGE","600 PX"}, {"JUMPS","3 AT 80%"} },
+                           line = "Instant lightning; jumps to 3 more targets.", desc = "An instant lightning bolt, 600 px. Jumps to 3 more targets within 220 px at 80% damage." },
     ember_thrower      = { name = "EMBER THROWER",      slot = "primary", origin = "NEUTRAL", load = 4,
-                           specs = { {"DAMAGE","40/S + BURN"}, {"RANGE","260 PX"}, {"HEAT","30/S"} },
+                           weapon = { kind = "flame", dps = 100, range = 420, cone = 22, heat_per_s = 26, energy_per_s = 10, tick = 0.1, burn_dps = 10, burn_time = 3, burn_stacks = 3 },
+                           specs = { {"DAMAGE","100/S + BURN"}, {"RANGE","420 PX"}, {"HEAT","26/S"} },
                            line = "Flamethrower; burn stacks.", desc = "A short flame stream. Burn stacks to 3 and melts tanky targets. Sets off magma rocks." },
     cutter_beam        = { name = "CUTTER BEAM",        slot = "primary", origin = "NEUTRAL", load = 5,
-                           specs = { {"DAMAGE","30 -> 120/S"}, {"RANGE","900 PX"}, {"HEAT","35/S"} },
-                           line = "Beam; damage ramps x4 on one target.", desc = "A long beam. Damage ramps x4 over 3 s on one target and resets when it slips off." },
+                           weapon = { kind = "beam", dps = 40, dps_max = 140, ramp = 2.5, range = 1100, heat_per_s = 35, energy_per_s = 16, width = 6, tick = 0.1,
+                                        ramp_grace = 0.3, ramp_decay = 0.25, ramp_decay_step = 0.25, magnet = 3 },
+                           specs = { {"DAMAGE","40 -> 140/S"}, {"RANGE","1100 PX"}, {"HEAT","35/S"} },
+                           line = "Beam; damage ramps x3.5 on one target.", desc = "A long beam, 1100 px. Damage ramps x3.5 over 2.5 s on one target. Slip off and it decays instead of resetting; it bends slightly toward the target it's ramping on." },
     void_needler       = { name = "VOID NEEDLER",       slot = "primary", origin = "NEUTRAL", load = 2,
+                           weapon = { kind = "needle", damage = 12, interval = 0.15, energy = 5, heat = 4, speed = 900, life = 1.5, burst = 20, burst_delay = 1.0, tear_count = 5, tear_damage = 60, tear_radius = 110 },
                            specs = { {"DAMAGE","12 + 20 BURST"}, {"INTERVAL","0.15 S"} },
-                           line = "Sticky needles; 5 open a Void tear.", desc = "Needles stick and burst after 1 s. Five on one target open a Void tear. The Void notices you." },
-    scrapcannon        = { name = "SCRAPCANNON",        slot = "primary", origin = "RAKSHARI", load = 6, tiers = { 4, 5 },
+                           line = "Sticky needles; 5 open a Void tear. Corrupts.", desc = "Needles stick and burst after 1 s. Five on one target open a Void tear. Void-touched: while fitted, corruption eats 1% of max hull every 10 s (down to 40%). Only a Corruption Disruptor clears it." },
+    scrapcannon        = { name = "SCRAPCANNON",        slot = "primary", origin = "RAKSHARI", load = 6, tiers = { 4, 5 }, stats_at = 4,
+                           weapon = { kind = "bullet", damage = 20, interval = 0.16, energy = 4, heat = 6, speed = 850, life = 1.2, spread = 2, knockback = 30, scrap_bonus = 0.10, scrap_cap = 0.60, look = "molten" },
                            specs = { {"DAMAGE","20 (+10% PER 100 SCRAP)"}, {"INTERVAL","0.16 S"}, {"SPEED","850 PX/S"} },
                            line = "+10% damage per 100 scrap carried.", desc = "Damage +10% per 100 scrap you carry, up to +60%. Hoard and hit hard." },
-    gutter_flak        = { name = "GUTTER FLAK",        slot = "primary", origin = "RAKSHARI", load = 7, tiers = { 4, 5 },
-                           specs = { {"DAMAGE","6 x 9"}, {"INTERVAL","0.60 S"}, {"CHARGED","+60% DMG, RICOCHET"} },
-                           line = "Charged shotgun; pellets ricochet once.", desc = "Hold fire to charge: hotter pellets, +60% damage, +50% range, and each ricochets once." },
+    gutter_flak        = { name = "GUTTER FLAK",        slot = "primary", origin = "RAKSHARI", load = 7, tiers = { 4, 5 }, stats_at = 4,
+                           weapon = { kind = "pellets", pellets = 10, damage = 10, interval = 0.55, energy = 8, heat = 16, charged_heat = 26, speed = 900, life = 0.55, cone = 26, knockback = 26, look = "scrap",
+                                      charge = 0.5, charge_damage = 0.6, charge_range = 0.5, ricochet = 1, auto_charge = true },
+                           specs = { {"DAMAGE","10 x 10"}, {"INTERVAL","0.55 S"}, {"CHARGED","+60% DMG, RICOCHET"} },
+                           line = "Tap: a shotgun blast. Hold: charged blasts, again and again.", desc = "A tap fires a plain blast, about 500 px. Hold fire and it charges for 0.5 s and fires itself at full charge, again and again: hot pellets, +60% damage, +50% reach, and each ricochets once into the next target." },
 
     -- ---- HEAVY (RMB) ----
     rift_bolt          = { name = "RIFT BOLT",          slot = "heavy", origin = "STOCK", load = 0, stock = true,
                            specs = { {"DAMAGE","130 (+50 BURST)"}, {"CHARGE / CD","0.5 / 2.0 S"}, {"ENERGY","40"}, {"HEAT","52"} },
                            line = "Charge, release, detonate.", desc = "The default heavy. Charge, release, detonate in flight. Detonate on a rock and it hunts." },
     rail_lance         = { name = "RAIL LANCE",         slot = "heavy", origin = "NEUTRAL", load = 6,
-                           specs = { {"DAMAGE","110"}, {"CHARGE / CD","0.7 / 2.2 S"}, {"PIERCE","2"}, {"SPEED","2200 PX/S"} },
-                           line = "Sniper; pierces 2; heavy recoil.", desc = "A sniper rail. Pierces 2 enemies. The recoil kicks the nose." },
+                           weapon = { kind = "rail", damage = 160, charge = 0.9, cooldown = 2.2, energy = 30, heat = 40, range = 1800, falloff = 0.15, knockback = 600, stun = 0.5, recoil = 40 },
+                           specs = { {"DAMAGE","160"}, {"CHARGE / CD","0.9 / 2.2 S"}, {"RANGE","1800 PX, INSTANT"}, {"PIERCE","-15% PER TARGET"} },
+                           line = "A real railgun: an instant line, pierces everything small.", desc = "Hold RMB 0.9 s; it fires when full. An instant line to 1800 px: 160 to the first thing, 15% less for each one after it. Pierces ships and small or medium rocks; a large rock or a structure stops it. Heavy recoil." },
     limpet_charge      = { name = "LIMPET CHARGE",      slot = "heavy", origin = "NEUTRAL", load = 4,
+                           weapon = { kind = "limpet", damage = 90, blast_radius = 110, count = 3, energy = 12, heat = 10, cooldown = 0.4, speed = 700, life = 0.8, tap = 0.22, knockback = 380 },
                            specs = { {"DAMAGE","90 AOE EACH"}, {"CHARGES","3"} },
-                           line = "Plant up to 3, detonate together.", desc = "Plant up to 3 charges on enemies, rocks or wrecks; tap RMB to set them all off." },
+                           line = "Plant up to 3, detonate together.", desc = "Hold RMB to throw a charge; it sticks to ships, rocks and wrecks. Tap RMB to set them all off. Throwing a 4th sets the 3 off and starts a new set." },
     grapple_harpoon    = { name = "GRAPPLE HARPOON",    slot = "heavy", origin = "NEUTRAL", load = 5,
-                           specs = { {"DAMAGE","15"}, {"COOLDOWN","1.5 S"} },
-                           line = "Reel, swing like a mace, fling.", desc = "Hook anything. Mass decides who moves. Lock the chain to swing it like a mace; tap to fling." },
+                           weapon = { kind = "grapple", damage = 15, cooldown = 1.5, energy = 10, heat = 6, speed = 1500, range = 560, reel = 480, min_length = 70, max_hold = 10, tap = 0.22,
+                                      swing_max = 1400, detach = 60 },
+                           specs = { {"DAMAGE","15"}, {"COOLDOWN","1.5 S"}, {"SWING","UP TO 1400 PX/S"} },
+                           line = "Hook it, swing it like a wrecking ball, let go.", desc = "Hook anything; mass decides who moves. Hold RMB to reel in (it lets go by itself once it's close). Not reeling, the chain is locked: fly round and the thing swings round you, and a fast-swung rock smashes what it hits. Tap RMB to let go: it flies on with the speed it had." },
     graviton_manipulator = { name = "GRAVITON MANIPULATOR", slot = "heavy", origin = "NEUTRAL", load = 6,
-                           specs = { {"DAMAGE","KINETIC"}, {"LAUNCH","1400 PX/S"} },
-                           line = "Gravity gun: hold a rock as a shield, launch it.", desc = "Grab a small or medium object within 250 px, hold it as a shield, launch it." },
-    barb_thrower       = { name = "BARB THROWER",       slot = "heavy", origin = "RAKSHARI", load = 6, tiers = { 4, 5 },
-                           specs = { {"DAMAGE","3 x 10"}, {"PER BARB","+8% MELEE TAKEN"} },
-                           line = "Sticky barbs; your next bash rips them out.", desc = "Three sticky barbs. Your next bash or ram rips them all out for 15 each." },
+                           weapon = { kind = "graviton", grab_range = 250, grab_cone = 60, max_radius = 30, hold_distance = 40, drain = 8, energy = 15, heat = 20, launch = 1400, cooldown = 1.0,
+                                      pulse_damage = 20, pulse_radius = 200, pulse_knockback = 900, pulse_charge = 0.5, pulse_energy = 15 },
+                           specs = { {"DAMAGE","KINETIC"}, {"LAUNCH","1400 PX/S"}, {"PULSE","20, 200 PX"} },
+                           line = "Gravity gun: hold a rock or rocket, launch it; or a pulse.", desc = "Hold RMB to grab a small or medium rock (or a live enemy rocket) within 250 px and hold it as a shield; let go to launch it at 1400 px/s. Nothing to grab: holding RMB charges a pulse that goes off on release, shoving everything round you, even big hulls a little, and breaking any bash or ram it catches." },
+    barb_thrower       = { name = "BARB THROWER",       slot = "heavy", origin = "RAKSHARI", load = 6, tiers = { 4, 5 }, stats_at = 4,
+                           weapon = { kind = "barb", damage = 10, count = 3, spread = 12, speed = 1000, life = 0.7, energy = 12, heat = 10, cooldown = 1.2, per_barb = 0.10, rip = 25, max_barbs = 9 },
+                           specs = { {"DAMAGE","3 x 10"}, {"PER BARB","+10% MELEE TAKEN"}, {"RIP","25 EACH"} },
+                           line = "Sticky barbs; your next melee hit rips them out.", desc = "Three sticky barbs. Each makes your melee 10% harder on that hull. Your next ram, bash or parry hit rips them all out for 25 each." },
 
     -- ---- RIGS: families (roll 2 stats from rig_stats) ----
-    rig_cogitator      = { name = "COGITATOR",      slot = "rig", origin = "NEUTRAL", load = 1, family = "cogitator",      line = "Plasma damage, fire rate, bolt speed." },
-    rig_rift_lens      = { name = "RIFT LENS",      slot = "rig", origin = "NEUTRAL", load = 1, family = "rift_lens",      line = "Rift damage, charge time, burst radius." },
+    rig_cogitator      = { name = "COGITATOR",      slot = "rig", origin = "NEUTRAL", load = 1, family = "cogitator",      line = "Primary damage, fire rate, bolt speed." },
+    rig_rift_lens      = { name = "RIFT LENS",      slot = "rig", origin = "NEUTRAL", load = 1, family = "rift_lens",      line = "Heavy damage, charge time, blast radius." },
     rig_coolant_loop   = { name = "COOLANT LOOP",   slot = "rig", origin = "NEUTRAL", load = 1, family = "coolant_loop",   line = "Heat capacity, cooling, vent window." },
     rig_capacitor      = { name = "CAPACITOR",      slot = "rig", origin = "NEUTRAL", load = 1, family = "capacitor",      line = "Energy pool, regen, turbo drain, dash cost." },
     rig_gyro           = { name = "GYRO",           slot = "rig", origin = "NEUTRAL", load = 1, family = "gyro",           line = "Thrust, turn rate." },
@@ -269,22 +339,22 @@ items = {
     rig_cargo_rack     = { name = "CARGO RACK",     slot = "rig", origin = "NEUTRAL", load = 1, family = "cargo_rack",     line = "Extra cargo slots." },
 
     -- ---- RIGS: named (rarity-gated; the effect is the reward) ----
-    hunters_tally      = { name = "HUNTER'S TALLY",    slot = "rig", origin = "NEUTRAL", load = 1, tiers = { 3, 5 }, line = "Clean kills stack scrap gain. A hit resets it." },
-    echo_cogitator     = { name = "ECHO COGITATOR",    slot = "rig", origin = "NEUTRAL", load = 1, tiers = { 4, 5 }, line = "Every 6th plasma bolt fires twice." },
-    vent_choir         = { name = "VENT CHOIR",        slot = "rig", origin = "NEUTRAL", load = 1, tiers = { 4, 5 }, line = "A perfect vent releases a stun pulse." },
-    static_hoard       = { name = "STATIC HOARD",      slot = "rig", origin = "NEUTRAL", load = 1, tiers = { 4, 5 }, line = "Banks energy past full for the next Rift." },
-    rift_siphon        = { name = "RIFT SIPHON",       slot = "rig", origin = "NEUTRAL", load = 1, tiers = { 4, 5 }, line = "Rift detonation refunds energy per enemy." },
-    afterimage_coil    = { name = "AFTERIMAGE COIL",   slot = "rig", origin = "NEUTRAL", load = 1, tiers = { 4, 5 }, line = "Perfect dodge leaves a decoy." },
-    drift_gyro         = { name = "DRIFT GYRO",        slot = "rig", origin = "NEUTRAL", load = 1, tiers = { 4, 5 }, line = "Keep the dodge's speed and slide." },
-    grave_magnet       = { name = "GRAVE MAGNET",      slot = "rig", origin = "NEUTRAL", load = 1, tiers = { 4, 5 }, line = "Magnet pulls small rocks too." },
-    last_breath_relay  = { name = "LAST BREATH RELAY", slot = "rig", origin = "NEUTRAL", load = 1, tiers = { 4, 5 }, line = "First lethal hit leaves 1 HP, once per level." },
-    combine_black_box  = { name = "COMBINE BLACK BOX", slot = "rig", origin = "NEUTRAL", load = 1, tiers = { 5, 5 }, line = "On death one fitted item returns to the Hub." },
-    whisper_lattice    = { name = "WHISPER LATTICE",   slot = "rig", origin = "NEUTRAL", load = 1, tiers = { 5, 5 }, line = "Telegraphs earlier; corruption rises faster." },
-    hollow_heart       = { name = "HOLLOW HEART",      slot = "rig", origin = "NEUTRAL", load = 1, tiers = { 5, 5 }, line = "+25% damage below 40% hull; max HP -15%.",
+    hunters_tally      = { name = "HUNTER'S TALLY",    slot = "rig", origin = "NEUTRAL", load = 1, bonus_family = "hunters_charm", tiers = { 3, 5 }, line = "Clean kills stack scrap gain. A hit resets it." },
+    echo_cogitator     = { name = "ECHO COGITATOR",    slot = "rig", origin = "NEUTRAL", load = 1, bonus_family = "cogitator", tiers = { 4, 5 }, line = "Energy guns: every 6th shot fires twice (plasma, arc, chain; the Cutter doubles every 6th tick)." },
+    vent_choir         = { name = "VENT CHOIR",        slot = "rig", origin = "NEUTRAL", load = 1, bonus_family = "coolant_loop", tiers = { 4, 5 }, line = "A perfect vent releases a stun pulse." },
+    static_hoard       = { name = "STATIC HOARD",      slot = "rig", origin = "NEUTRAL", load = 1, bonus_family = "capacitor", tiers = { 4, 5 }, line = "Banks energy past full (shown past the bar). Rift and Rail spend it as damage; turbo and dash can draw on it." },
+    rift_siphon        = { name = "RIFT AMPLIFIER",    slot = "rig", origin = "NEUTRAL", load = 1, bonus_family = "rift_lens", tiers = { 4, 5 }, line = "Bigger Rift bolt; hits splash 50% around; overload catches from further." },
+    afterimage_coil    = { name = "AFTERIMAGE COIL",   slot = "rig", origin = "NEUTRAL", load = 1, bonus_family = "reflex_loom", tiers = { 4, 5 }, line = "Perfect dodge leaves a decoy that drifts the other way for 1.2 s." },
+    drift_gyro         = { name = "DRIFT GYRO",        slot = "rig", origin = "NEUTRAL", load = 1, bonus_family = "gyro", tiers = { 4, 5 }, line = "Keep the dodge's speed and slide." },
+    grave_magnet       = { name = "GRAVE MAGNET",      slot = "rig", origin = "NEUTRAL", load = 1, bonus_family = "magnet_coil", tiers = { 4, 5 }, line = "Stronger magnet; 15% of hits rip 1-2 scrap loose." },
+    last_breath_relay  = { name = "LAST BREATH RELAY", slot = "rig", origin = "NEUTRAL", load = 1, bonus_family = "bulkhead_brace", tiers = { 4, 5 }, line = "First lethal hit leaves 1 HP, then 5 s untouchable: endless energy, no heat. Once per level." },
+    combine_black_box  = { name = "COMBINE BLACK BOX", slot = "rig", origin = "NEUTRAL", load = 1, bonus_family = "hunters_charm", tiers = { 5, 5 }, line = "On death one fitted item returns to the Hub." },
+    whisper_lattice    = { name = "WHISPER LATTICE",   slot = "rig", origin = "NEUTRAL", load = 1, bonus_family = "reflex_loom", tiers = { 5, 5 }, line = "Every dodge slows the world 0.5-1 s; you stay at full speed. Corrupts." },
+    hollow_heart       = { name = "HOLLOW HEART",      slot = "rig", origin = "NEUTRAL", load = 1, bonus_family = "bulkhead_brace", tiers = { 5, 5 }, line = "+25% damage while hull is at 40% or more; max HP -15%.",
                            stats = { hull = -15 }, stats_at = 5 },
-    trophy_rig         = { name = "TROPHY RIG",        slot = "rig", origin = "RAKSHARI", load = 1, tiers = { 4, 5 }, line = "Parry and kinetic kills stack fire rate and thrust." },
-    bloodseeker_gland  = { name = "BLOODSEEKER GLAND", slot = "rig", origin = "RAKSHARI", load = 1, tiers = { 4, 5 }, line = "+10% damage with an enemy close; more heat." },
-    kennel_rig         = { name = "KENNEL RIG",        slot = "rig", origin = "RAKSHARI", load = 1, tiers = { 5, 5 }, line = "Two mini-Wardogs harass your target." },
+    trophy_rig         = { name = "TROPHY RIG",        slot = "rig", origin = "RAKSHARI", load = 1, bonus_family = "ram_brace", tiers = { 4, 5 }, line = "Parry, kinetic and melee kills: +2% fire rate and thrust each (max 5). Lost on the next level or after 1 min out of HUNT." },
+    bloodseeker_gland  = { name = "BLOODSEEKER GLAND", slot = "rig", origin = "RAKSHARI", load = 1, bonus_family = "ram_brace", tiers = { 4, 5 }, line = "+10% damage per enemy within 1000 px (max 30%). +10% heat; enemies see you further." },
+    kennel_rig         = { name = "KENNEL RIG",        slot = "rig", origin = "RAKSHARI", load = 1, tiers = { 5, 5 }, line = "Every 50 scrap picked up releases 2 mini-Wardogs (max 2) in your colours." },
 
     -- ---- CONSUMABLES (the belt) ----
     -- craft = scrap cost in the inventory's fabricator (CRAFT slide-out). Template numbers.
@@ -296,6 +366,13 @@ items = {
                      restore = 0.5, regen_boost = 1.6, boost_time = 8.0,
                      line = "Half your energy back, then faster energy regen.",
                      desc = "Restores half the energy pool at once, then energy regen x1.6 for 8 s." },
+    -- 6.8b
+    coolant_flask = { name = "COOLANT FLASK",    slot = "consumable", origin = "COMBINE", load = 0, stack = 3, craft = 80, icon = "rig_coolant_loop",
+                     line = "Dumps all the heat at once, even under COOLANT LOCK.",
+                     desc = "Dumps all weapon heat at once, even with the guns locked. No Overdrive: that stays the vent's reward." },
+    corruption_disruptor = { name = "CORRUPTION DISRUPTOR", slot = "consumable", origin = "COMBINE", load = 0, stack = 2, craft = 160, icon = "whisper_lattice",
+                     line = "Clears the Void's corruption: your max hull comes back.",
+                     desc = "Void gear (the Void Needler, the Whisper Lattice) corrupts the pilot while it's fitted: max hull shrinks 1% every 10 s, down to 40%. This clears all of it. Nothing else does." },
     drone_worker = { name = "DRONE WORKER",       slot = "consumable", origin = "COMBINE", load = 0, stack = 3, craft = 200,
                      heal = 0.35, heal_time = 6.0,
                      line = "A faster heal that doesn't slow you down.",

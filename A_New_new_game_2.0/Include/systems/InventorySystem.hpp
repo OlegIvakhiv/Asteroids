@@ -84,6 +84,8 @@ public:
     }
     /// Where a dropped item goes (6.2: a pickup in the world).
     void setDrop(InventoryScreen::DropFn f) { m_screen.setDrop(std::move(f)); }
+    void setDev(const DevState* d) { m_screen.setDev(d); }
+    void showArmory() { m_screen.showArmory(); }
 
     // ========================================================================
     // THE SCREEN (InventoryScreen.hpp)
@@ -94,6 +96,10 @@ public:
     bool updateScreen(float realDt, float runTime, int sectorIndex) {
         return m_screen.update(realDt, runTime, sectorIndex, openKey());
     }
+
+    /// ARMORY > TARGET DUMMIES was pressed (SystemManager toggles them).
+    bool takeDummyRequest() { return m_screen.takeDummyRequest(); }
+    float m_lastHullBase = -1.f;   ///< 6.8b: tells corruption growth from a gear change
 
     /// Mouse wheel in flight (game.cpp forwards it): a loadout swap.
     void onWheel(float delta) { m_wheel += delta; }
@@ -111,6 +117,14 @@ public:
 
         // ---- Fitted gear -> the ship (6.4) ----
         applyGear(ps, hp, dt);
+
+        // ---- Named Rigs and faction gear (6.7): which effects are on ----
+        ps.fx = fxBits();
+        m_inv->setCargoExtra(static_cast<int>(m_inv->totals()[inv::S_CARGO]));
+
+        // ---- The weapons flying (6.5: ArmsSystem fires the non-stock ones) ----
+        writeWeapon(m_inv->primarySlot(), ps.primaryDef, ps.primaryStock, ps.primaryScale, ps.primaryScale2);
+        writeWeapon(inv::FIT_HEAVY, ps.heavyDef, ps.heavyStock, ps.heavyScale, ps.heavyScale2);
 
         // ---- Load band (Load Frame rigs raise the capacity) ----
         const float cap = capacity(ps) * (1.f + m_inv->totals()[inv::S_LOAD_CAP] / 100.f);
@@ -156,6 +170,52 @@ public:
         }
         if (m_hudMsgT > 0.f) m_hudMsgT -= dt;
         if (m_swapShown > 0.f) m_swapShown = std::max(0.f, m_swapShown - dt);
+    }
+
+    /// The fx:: bits of what's fitted (GearFxSystem and the hooks read them).
+    std::uint32_t fxBits() const {
+        std::uint32_t b = 0;
+        for (int f = 0; f < inv::FIT_COUNT; ++f) {
+            const inv::Item& it = m_inv->fit[f];
+            const inv::ItemDef* d = m_inv->def(it);
+            if (!d) continue;
+            const std::string& k = d->key;
+            if (k == "hunters_tally") b |= fx::TALLY;
+            else if (k == "echo_cogitator") b |= fx::ECHO;
+            else if (k == "vent_choir") b |= fx::VENT_CHOIR;
+            else if (k == "static_hoard") b |= fx::STATIC_HOARD;
+            else if (k == "rift_siphon") b |= fx::RIFT_SIPHON;
+            else if (k == "afterimage_coil") b |= fx::AFTERIMAGE;
+            else if (k == "drift_gyro") b |= fx::DRIFT_GYRO;
+            else if (k == "grave_magnet") b |= fx::GRAVE_MAGNET;
+            else if (k == "last_breath_relay") b |= fx::LAST_BREATH;
+            else if (k == "hollow_heart") b |= fx::HOLLOW_HEART;
+            else if (k == "trophy_rig") b |= fx::TROPHY;
+            else if (k == "bloodseeker_gland") b |= fx::GLAND;
+            else if (k == "bloodrage_inhibitor") b |= fx::BLOODRAGE;
+            else if (k == "grudge_engine") b |= fx::GRUDGE;
+            else if (k == "ganked_ram_drive") b |= fx::RAM_DRIVE;
+            else if (k == "blood_dive_drive") b |= fx::BLOOD_DIVE;
+            else if (k == "whisper_lattice") b |= fx::WHISPER | fx::CORRUPTS;
+            else if (k == "kennel_rig") b |= fx::KENNEL;
+            else if (k == "void_needler") b |= fx::CORRUPTS;
+            else if (k == "pre_collapse_fusion_core") b |= fx::FUSION_CHOKE;
+        }
+        return b;
+    }
+
+    /// One weapon slot -> its def id, stock or not, and its rarity scales:
+    /// main (damage) and secondary (fire rate, speed, range, timings) (6.8).
+    /// An empty slot's stock gun is Grey: 1, 1.
+    void writeWeapon(int f, std::int16_t& def, bool& stock, float& scale, float& scale2) {
+        const int e = m_inv->effectiveDef(f);
+        const inv::ItemDef* d = m_inv->cat->get(e);
+        def = static_cast<std::int16_t>(e);
+        stock = !d || d->stock;
+        const inv::Item& it = m_inv->fit[f];
+        const inv::TierK k = (d && !it.empty()) ? m_inv->cat->tierK(it.tier, d) : inv::TierK{};
+        scale = k.main;
+        scale2 = k.sec;
     }
 
     /// Apply the gear right now (SystemManager: a new sector's fresh ship,
@@ -206,8 +266,12 @@ public:
         g.parryReflectMul = P(inv::S_PARRY_REFLECT);
         g.kineticMul = P(inv::S_KINETIC);
         g.meleeMul = std::max(0.1f, 1.f + (t[inv::S_MELEE] + t[inv::S_RAM_BASH]) / 100.f);
-        g.magnetMul = P(inv::S_MAGNET);
+        g.magnetMul = P(inv::S_MAGNET) * ((ps.fx & fx::GRAVE_MAGNET) ? 1.5f : 1.f);   // 6.8b: Grave Magnet is a better magnet
+        g.thorns = std::clamp(t[inv::S_THORNS] / 100.f, 0.f, 1.f);
         g.scrapGainMul = P(inv::S_SCRAP_GAIN);
+        g.rangeMul = P(inv::S_RANGE);
+        g.heatCutMul = C(inv::S_HEAT_CUT);
+        g.cooldownMul = C(inv::S_COOLDOWN_CUT);
 
         // ---- Deflector: its own rolls are the shield, Ward Tuners scale it ----
         const inv::Item& dItem = m_inv->fit[inv::FIT_DEFLECTOR];
@@ -227,7 +291,7 @@ public:
                 g.shieldCap = cap * P(inv::S_SHIELD_CAP_PCT);
                 g.shieldRegen = g.shieldKind == 1 ? regen * P(inv::S_SHIELD_REGEN_PCT) : 0.f;
                 g.shieldDelay = (delay >= 0.f ? delay : 3.f) * C(inv::S_SHIELD_DELAY_CUT);
-                g.shieldBreak = brk >= 0.f ? brk : 6.f;
+                g.shieldBreak = (brk >= 0.f ? brk : 6.f) * C(inv::S_SHIELD_BREAK_CUT);
                 shieldOwner = dItem.def;
             }
         }
@@ -238,8 +302,18 @@ public:
 
         // ---- Max hull / energy: the fill keeps its fraction, so taking a
         // plating off and back on can't heal anything ----
-        const float maxHp = std::max(1.f, ps.baseMaxHp * g.hullMul);
-        if (std::fabs(maxHp - hp.maxHp) > 0.01f) {
+        // 6.8b Void corruption eats max hull (floor 40 %: corruption <= 0.6).
+        const float hullBase = ps.baseMaxHp * g.hullMul;
+        const float maxHp = std::max(1.f, hullBase * (1.f - std::clamp(ps.corruption, 0.f, 0.6f)));
+        const bool corrOnly = std::fabs(hullBase - m_lastHullBase) < 0.01f;
+        m_lastHullBase = hullBase;
+        if (corrOnly && maxHp < hp.maxHp - 0.01f) {
+            // Corruption creeping in: the max shrinks under the fill, it only
+            // bites once the hull is above the new max.
+            hp.maxHp = maxHp;
+            hp.currentHp = std::min(hp.currentHp, maxHp);
+        }
+        else if (std::fabs(maxHp - hp.maxHp) > 0.01f) {
             const float frac = hp.maxHp > 0.f ? std::clamp(hp.currentHp / hp.maxHp, 0.f, 1.f) : 1.f;
             hp.maxHp = maxHp;
             if (hp.currentHp > 0.f) hp.currentHp = std::max(1.f, frac * maxHp);
@@ -476,6 +550,25 @@ private:
             spend();
             m_lastDroneSlot = beltSlot;
             m_em->sfxUi("player.repair.start", 0.8f, 0.85f);
+            return true;
+        }
+        // 6.8b consumables
+        if (d->key == "coolant_flask") {
+            if (ps.weaponHeat <= 0.5f && !ps.weaponOverheated) { why = "NO HEAT TO DUMP"; return false; }
+            ps.weaponHeat = 0.f;
+            ps.weaponOverheated = false;
+            ps.heatCoolDelay = 0.f;
+            spend();
+            m_em->spawnShockRing(m_em->transforms[pi].position, 8.f, 70.f, 0.25f, sf::Color(120, 220, 255), 4.f, 230.f);
+            m_em->sfxUi("player.vent.good", 0.9f, 1.1f);
+            return true;
+        }
+        if (d->key == "corruption_disruptor") {
+            if (ps.corruption <= 0.001f) { why = "NO CORRUPTION"; return false; }
+            ps.corruption = 0.f;   // max hull comes back; the hull fill keeps its fraction
+            spend();
+            m_em->spawnShockRing(m_em->transforms[pi].position, 10.f, 110.f, 0.35f, sf::Color(200, 160, 255), 5.f, 240.f);
+            m_em->sfxUi("player.repair.done", 0.9f, 1.2f);
             return true;
         }
         why = d->name + ": CAN'T BE USED";

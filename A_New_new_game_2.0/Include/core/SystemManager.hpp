@@ -52,6 +52,9 @@
 #include "systems/BossSystem.hpp"           // the Dreadnought: arena, attacks, death
 #include "systems/InventorySystem.hpp"      // the equip screen (I), the belt (1-8), the Primary swap (Q)
 #include "systems/LootSystem.hpp"           // gear drops in the world
+#include "systems/ArmsSystem.hpp"           // the looted Primaries (6.5)
+#include "systems/GearFxSystem.hpp"         // Named Rigs and faction gear (6.7)
+#include "systems/TargetDummies.hpp"        // dev target dummies (6.8b)
 #include "utils/Inventory.hpp"
 #include "utils/LevelGen.hpp"
 #include "utils/FieldGen.hpp"
@@ -148,6 +151,11 @@ public:
         m_scrapSystem.init(ctx);
         m_lootSystem.init(ctx);
         m_lootSystem.setRefs(&m_inventory);
+        m_armsSystem.init(ctx);
+        m_gearFxSystem.init(ctx);
+        m_dummies.init(&m_entityManager, &m_window, m_playerEntityId,
+            [this](const std::string& k, sf::Vector2f p) { return m_enemySystem.summon(k, p, false); });   // dev dummies
+        m_armsSystem.setRefs(&m_inventory, &m_weaponSystem);
         m_lootSystem.clear();
         m_lootSystem.setSector(m_levelIndex);
         m_menuSystem.init(ctx);
@@ -175,6 +183,7 @@ public:
         m_refitSystem.setShipName(m_currentShipName);
         m_inventorySystem.setRefs(&m_inventory, &m_runLog, &m_shipDesign, &m_livery, &m_refitSystem.shipName(), &m_repairSystem);
         m_inventorySystem.setDrop([this](const inv::Item& it) { m_lootSystem.spawnFromShip(it); });
+        m_inventorySystem.setDev(&m_dev);
 
         m_menuSystem.setRecord(&m_record);
         m_menuSystem.setSettings(&m_settings);
@@ -235,6 +244,7 @@ public:
                 m_state = GameState::Playing;
                 m_menuSystem.setState(m_state);
             }
+            if (m_inventorySystem.takeDummyRequest()) m_dummies.requestToggle();   // ARMORY > TARGET DUMMIES
             return;
         }
 
@@ -294,6 +304,7 @@ public:
             const float passDt = std::min(realDt * scale / static_cast<float>(passes), dev::MAX_STEP);
             for (int k = 0; k < passes; ++k) dt += runLogicPass(passDt);
         }
+        m_lastDt = dt;   // the target dummies book damage per game second
 
         // ----- 3a2. THE RIFT: the jump finished -- build the next level. Here,
         //      between the logic and the drawing, nothing is mid-iteration.
@@ -322,6 +333,10 @@ public:
         m_lootSystem.draw();          // gear on the ground
         m_particleSystem.update(dt);
         m_renderSystem.update(dt);
+        m_armsSystem.draw();             // arc waves, lightning, the cutter beam, needles
+        m_gearFxSystem.drawWorld();      // the Afterimage decoy, the RAM's glow
+        m_dummies.setFont(m_hudSystem.font());
+        m_dummies.drawWorld();           // dev: DPS under the target dummies
         m_inventorySystem.drawWorld();   // the drone worker, while it heals
         m_bossSystem.drawOver();      // reactor core, charge orbs, sight lines, death cracks
         m_debugSystem.update(dt);
@@ -348,6 +363,8 @@ public:
         if (m_levelState.active) m_inventorySystem.drawHud(realDt);   // the belt, the loadout, the load
         m_lootSystem.setFont(m_hudSystem.font());
         m_lootSystem.drawHud();                                         // the loot feed
+        m_gearFxSystem.setFont(m_hudSystem.font());
+        if (m_levelState.active) m_gearFxSystem.drawHud();             // rig readouts, Rage, Grudge, RAM
         if (m_state == GameState::Playing && m_runActive) m_runLog.sectorTime += realDt;
 
         // ----- 3f2. TUBE ON: the terminal switched the screen off on the way
@@ -459,6 +476,7 @@ public:
     MenuSystem& getMenuSystem() { return m_menuSystem; }
     RefitSystem& getRefitSystem() { return m_refitSystem; }
     DevSystem& getDevSystem() { return m_devSystem; }
+    DevState& devState() { return m_dev; }
     ZoneSystem& getZoneSystem() { return m_zoneSystem; }
     const levelgen::LevelState& getLevelState() const { return m_levelState; }
     /// Dev/testing: rebuild the current run as sector `index` of `seed`.
@@ -467,6 +485,9 @@ public:
     sol::state& devLua() { return m_lua; }
     /// Dev/testing: one unit of `key` at `pos`, awake, on its own.
     uint32_t devSummon(const std::string& key, sf::Vector2f pos) { return m_enemySystem.summon(key, pos, false); }
+    uint32_t devRock(const std::string& key, sf::Vector2f pos) { return m_enemySystem.spawnAsteroid(key, pos, { 0.f, 0.f }); }
+    TargetDummies& dummies() { return m_dummies; }
+    const sf::View& worldView() { return m_cameraSystem.getWorldView(); }
     BossSystem& getBossSystem() { return m_bossSystem; }
     zonearch::ZoneState& getZoneState() { return m_zoneState; }
     const zonearch::ZoneRegistry& getZoneRegistry() const { return m_zoneRegistry; }
@@ -581,6 +602,11 @@ public:
         m_scrapSystem.init(ctx);
         m_lootSystem.init(ctx);
         m_lootSystem.setRefs(&m_inventory);
+        m_armsSystem.init(ctx);
+        m_gearFxSystem.init(ctx);
+        m_dummies.init(&m_entityManager, &m_window, m_playerEntityId,
+            [this](const std::string& k, sf::Vector2f p) { return m_enemySystem.summon(k, p, false); });   // dev dummies
+        m_armsSystem.setRefs(&m_inventory, &m_weaponSystem);
         m_lootSystem.clear();
         m_lootSystem.setSector(m_levelIndex);
         m_menuSystem.init(ctx);
@@ -599,6 +625,7 @@ public:
         m_inventorySystem.init(ctx);
         m_inventorySystem.setRefs(&m_inventory, &m_runLog, &m_shipDesign, &m_livery, &m_refitSystem.shipName(), &m_repairSystem);
         m_inventorySystem.setDrop([this](const inv::Item& it) { m_lootSystem.spawnFromShip(it); });
+        m_inventorySystem.setDev(&m_dev);
         if (m_shipDesign.mountedGuns().empty() && m_shipDesign.mountedEngines().empty())
             m_shipDesign.autoMount();
 
@@ -700,6 +727,26 @@ private:
      * @param passDt Real-seconds share of this pass. Hitstop scales it.
      * @return The scaled dt this pass actually simulated.
      */
+    /// Whisper Lattice (6.8b): while its slow is on, the ship moves the share of
+    /// real time the slowed world step left out, so it flies at full speed.
+    void whisperCatchUp(float passDt, float dt) {
+        if (m_entityManager.whisperT <= 0.f || dt >= passDt - 1e-5f) return;
+        const size_t pi = m_entityManager.getEntityIndex(m_playerEntityId);
+        if (pi == (size_t)-1 || pi >= m_entityManager.physics.size()) return;
+        // The dodge burst itself plays out in the slow (its distance is fixed);
+        // the catch-up starts once it ends.
+        if (pi < m_entityManager.players.size() && m_entityManager.players[pi].dashTimer > 0.f) return;
+        const b2BodyId body = m_entityManager.physics[pi].bodyId;
+        if (!b2Body_IsValid(body)) return;
+        const b2Vec2 v = b2Body_GetLinearVelocity(body);
+        const float extra = passDt - dt;
+        b2Vec2 p = b2Body_GetPosition(body);
+        p.x += v.x * extra;
+        p.y += v.y * extra;
+        b2Body_SetTransform(body, p, b2Body_GetRotation(body));
+        m_entityManager.transforms[pi].position = { p.x * SCALE, p.y * SCALE };
+    }
+
     float runLogicPass(float passDt) {
         const float dt = m_entityManager.advanceTime(passDt);
 
@@ -710,6 +757,7 @@ private:
         m_repairSystem.update(dt);          // repair kit: before InputSystem reads `repairing`
         m_inputSystem.update(dt);
         m_physicsSystem.update(dt);
+        whisperCatchUp(passDt, dt);         // Whisper Lattice: the world slows, the ship does not
         m_shipAnimSystem.update(dt);
         m_effectsSystem.update(dt);
         m_physicsSystem.cleanup();
@@ -717,6 +765,8 @@ private:
         m_damageSystem.update(dt);
         m_ventQTESystem.update(dt);            // must set overdrive before weapon reads it
         m_weaponSystem.update(dt);
+        m_armsSystem.update(dt);            // a looted Primary (plasma section stood down)
+        m_gearFxSystem.update(dt);          // Named Rigs, Rage, Grudge, the RAM (6.7)
         m_aiSystem.update(dt);
         m_turretSystem.update(dt);
         m_bossSystem.update(dt);            // the Dreadnought (AISystem and TurretSystem skip it)
@@ -854,6 +904,7 @@ private:
     }
 
     void serviceDevRequests() {
+        m_dummies.update(m_lastDt);       // end of frame: spawns, books damage, clears (dev)
         if (m_dev.requestReloadScripts) {
             m_dev.requestReloadScripts = false;
             m_devSystem.reportReload(reloadScripts());
@@ -862,6 +913,15 @@ private:
             m_dev.requestStockHold = false;
             const int n = m_inventory.stockTest(m_lua);
             m_inventorySystem.hudMessage(n > 0 ? "TEST GEAR IN THE HOLD - PRESS I" : "THE HOLD IS FULL", 2.5f);
+        }
+        if (m_dev.requestOpenArmory) {
+            m_dev.requestOpenArmory = false;
+            const bool alive = m_entityManager.getEntityIndex(m_playerEntityId) != (size_t)-1;
+            if (m_state == GameState::Playing && alive && m_levelState.active) {
+                openInventory();
+                m_inventorySystem.showArmory();
+            }
+            else m_inventorySystem.hudMessage("THE ARMORY OPENS IN A RUN", 2.f);
         }
     }
 
@@ -918,6 +978,10 @@ private:
     DebrisSystem m_debrisSystem;
     ScrapSystem  m_scrapSystem;
     LootSystem   m_lootSystem;
+    ArmsSystem   m_armsSystem;
+    GearFxSystem m_gearFxSystem;
+    TargetDummies m_dummies;         ///< dev (6.8b)
+    float        m_lastDt = 0.f;
     MenuSystem m_menuSystem;
     AudioSystem m_audioSystem;
     settings::Settings m_settings;    ///< MACHINE RITES: saves/settings.txt
@@ -1036,7 +1100,7 @@ private:
      * scrap this run has collected. The run stays open in the Hunter Record.
      */
     void nextLevel() {
-        struct Carry { bool ok = false; float hp = 0, maxHp = 0, energy = 0, heat = 0, bounty = 0; int scrap = 0, kills = 0, picked = 0; } c;
+        struct Carry { bool ok = false; float hp = 0, maxHp = 0, energy = 0, heat = 0, bounty = 0, corruption = 0; int scrap = 0, kills = 0, picked = 0; } c;
         const size_t pi = m_entityManager.getEntityIndex(m_playerEntityId);
         if (pi != (size_t)-1) {
             c.ok = true;
@@ -1044,6 +1108,7 @@ private:
             c.maxHp = m_entityManager.healths[pi].maxHp;
             c.energy = m_entityManager.players[pi].energyDrive;
             c.heat = m_entityManager.players[pi].weaponHeat;
+            c.corruption = m_entityManager.players[pi].corruption;   // the Void stays in the pilot (6.8b)
             c.kills = m_entityManager.runKills; c.picked = m_entityManager.runScrap; c.bounty = m_entityManager.bountyHeat;
         }
         c.scrap = m_entityManager.scrap;
@@ -1051,6 +1116,10 @@ private:
         m_runLog.sectorTime = 0.f;           // the gear itself is in m_inventory: it just carries
         restart();
         m_entityManager.scrap = c.scrap;
+        {
+            const size_t ci = m_entityManager.getEntityIndex(m_playerEntityId);
+            if (c.ok && ci != (size_t)-1) m_entityManager.players[ci].corruption = c.corruption;
+        }
         m_inventorySystem.applyGearNow();   // gear max hull / energy first, then what's aboard
         const size_t ni = m_entityManager.getEntityIndex(m_playerEntityId);
         if (c.ok && ni != (size_t)-1) {

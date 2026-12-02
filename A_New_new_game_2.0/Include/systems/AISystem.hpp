@@ -464,6 +464,11 @@ public:
             const bool feral = ec.feralTimer > 0.f && ec.powered();
             if (feral && feralTarget(dt, i, ec, tf.position, truePlayerPos, truePlayerVel,
                 playerPos, playerVel)) m_vsShip = true;
+            // Afterimage Coil (6.7): most units near the decoy aim at it instead.
+            if (!m_vsShip && m_em->decoyT > 0.f && (entityId % 10) < 7) {
+                const sf::Vector2f dd = m_em->decoyPos - tf.position;
+                if (dd.x * dd.x + dd.y * dd.y < 1100.f * 1100.f) { playerPos = m_em->decoyPos; playerVel = { 0.f, 0.f }; }
+            }
             m_playerVel = playerVel;
             m_playerDashing = m_vsShip ? false : truePlayerDashing;
 
@@ -1033,7 +1038,7 @@ private:
     {
         (void)enemyPos; (void)health;
 
-        const float visionRange = config["vision_range"].get_or(620.f);
+        const float visionRange = config["vision_range"].get_or(620.f) * m_em->playerSeenMul;   // Bloodseeker Gland (6.8b)
         const float fovDeg = config["vision_fov"].get_or(110.f);
         const float proximity = config["proximity_sense"].get_or(150.f);
 
@@ -1058,7 +1063,7 @@ private:
         float dist, AIState& ai, EnemyComponent& ec,
         const TransformComponent& tf, sol::table& config)
     {
-        const float visionRange = config["vision_range"].get_or(620.f);
+        const float visionRange = config["vision_range"].get_or(620.f) * m_em->playerSeenMul;   // Bloodseeker Gland (6.8b)
         const bool wasHit = (ec.hitFlashTimer > 0.f);
 
         if (ec.timesHit >= 2 && ai.currentState != EnemyState::COMBAT) {

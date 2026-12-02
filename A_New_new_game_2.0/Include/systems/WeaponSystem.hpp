@@ -57,7 +57,10 @@
 #include <cstdlib>
 #include <algorithm>
 
+class ArmsSystem;
+
 class WeaponSystem : public ISystem {
+    friend class ArmsSystem;   // the 6.5 weapons share heat, recoil and muzzles
 public:
     void init(const SystemContext& ctx) override {
         m_em = ctx.em;
@@ -128,7 +131,9 @@ public:
         // ====================================================================
         // 1. RIFT SHOT CHARGING
         // ====================================================================
+        // A non-stock Heavy is ArmsSystem's (6.6): sections 1-2 are the Rift only.
         const bool canStartRift =
+            playerStats.heavyStock &&
             !playerStats.repairing &&
             !m_riftRearmLock &&
             playerStats.riftCooldown <= 0.f &&
@@ -146,7 +151,7 @@ public:
             playerStats.riftCharging = true;
             playerStats.riftChargeTimer = 0.f;
         }
-        else if (detonateKey && !m_riftRearmLock
+        else if (playerStats.heavyStock && detonateKey && !m_riftRearmLock
             && !playerStats.riftCharging && !playerStats.riftBoltInFlight) {
             if (m_denyCooldown <= 0.f) {
                 m_denyCooldown = 0.35f;
@@ -159,7 +164,8 @@ public:
             playerStats.riftChargeTimer += dt;
             playerStats.energyDrive = std::max(0.f, playerStats.energyDrive - riftChargeDrain * dt);
 
-            const float chargeTime = std::max(0.1f, (*m_lua)["rift_charge_time"].get_or(0.6f) * gear.riftChargeMul);
+            const float chargeTime = std::max(0.1f, (*m_lua)["rift_charge_time"].get_or(0.6f) * gear.riftChargeMul
+                / std::max(0.1f, playerStats.heavyScale2));
             const float chargeT = std::clamp(playerStats.riftChargeTimer / chargeTime, 0.f, 1.f);
 
             // Sparks converge INWARD on the nose � reads as gathering energy.
@@ -204,14 +210,16 @@ public:
                 sf::Vector2f spawnPos = refit
                     ? localToWorld(playerTf, spinalMuzzleLocal(kit, 18.f))
                     : playerTf.position + fwd * 55.f;
-                sf::Vector2f vel = fwd * (*m_lua)["rift_bullet_speed"].get_or(1100.f);
+                sf::Vector2f vel = fwd * ((*m_lua)["rift_bullet_speed"].get_or(1100.f) * playerStats.heavyScale2
+                    + inheritSpeed(playerIdx, fwd));
 
                 playerStats.energyDrive = std::max(0.f, playerStats.energyDrive - riftEnergy);
                 addHeat(playerStats, riftHeat, playerTf.position);
 
                 // The heavy attack's real price is TIME. Starts on release, so
                 // a detonation never shortens it.
-                playerStats.riftCooldownMax = wcfg("rift_cooldown", 2.0f);
+                playerStats.riftCooldownMax = wcfg("rift_cooldown", 2.0f) * gear.cooldownMul
+                    / std::max(0.1f, playerStats.heavyScale2);
                 playerStats.riftCooldown = playerStats.riftCooldownMax;
 
                 // Recoil: impulse, so it ADDS to your momentum.
@@ -235,8 +243,24 @@ public:
                     const size_t bi = m_em->getEntityIndex(boltId);
                     if (bi != (size_t)-1) {
                         const float p = refit ? kit.riftPower : 1.f;
-                        m_em->bullets[bi].damage *= p * gear.riftDmgMul;
+                        // Static Hoard (6.7): the bank pays +1 % per point into this shot.
+                        const float hoardK = 1.f + 0.01f * playerStats.hoard;
+                        playerStats.hoard = 0.f;
+                        m_em->bullets[bi].damage *= p * gear.riftDmgMul * playerStats.heavyScale * hoardK;
                         m_em->bullets[bi].knockback *= p;
+                        // Rift Amplifier (6.8b): a bigger bolt, a bigger hitbox.
+                        if (playerStats.fx & fx::RIFT_SIPHON) {
+                            const float k = wcfg("rift_amp_scale", 1.6f);
+                            b2ShapeId sid;
+                            if (b2Body_GetShapes(m_em->physics[bi].bodyId, &sid, 1) > 0 && b2Shape_GetType(sid) == b2_circleShape) {
+                                b2Circle c = b2Shape_GetCircle(sid);
+                                c.radius *= k;
+                                b2Shape_SetCircle(sid, &c);
+                            }
+                            auto& sh = m_em->renders[bi].shape;
+                            for (size_t q = 0; q < sh.getPointCount(); ++q) sh.setPoint(q, sh.getPoint(q) * k);
+                            m_em->physicsShapes[bi].radius *= k;
+                        }
                     }
                 }
                 playerStats.riftBoltEntityId = boltId;
@@ -284,7 +308,9 @@ public:
         // ====================================================================
         // 3. NORMAL SHOOTING
         // ====================================================================
+        // A non-stock Primary is ArmsSystem's (6.5): this section is plasma only.
         const bool canFire =
+            playerStats.primaryStock &&
             fireHeld &&
             playerStats.shootTimer <= 0 &&
             // The interlock only binds a SHARED mount. A dedicated spinal gun
@@ -297,7 +323,7 @@ public:
         if (canFire) {
             float rotRad = (playerTf.rotation - 90.f) * 3.14159f / 180.f;
             sf::Vector2f direction(std::cos(rotRad), std::sin(rotRad));
-            float bulletSpeed = (*m_lua)["bullet_speed"].get_or(800.f) * gear.projSpeedMul;
+            float bulletSpeed = (*m_lua)["bullet_speed"].get_or(800.f) * gear.projSpeedMul * playerStats.primaryScale2;
             sf::Vector2f spawnPos = playerTf.position + direction * 50.f;
             float bulletAngle = playerTf.rotation;
             float gunLocalX = 0.f;
@@ -317,7 +343,7 @@ public:
                 // Toe-in: every barrel aims at one point ahead of the ship, so
                 // wing guns straddle up close and stack at range.
                 const sf::Vector2f conv = playerTf.position
-                    + direction * rcfg("gun_convergence", 520.f);
+                    + direction * convergence(playerStats, playerTf);
                 sf::Vector2f d = conv - spawnPos;
                 const float dl = std::sqrt(d.x * d.x + d.y * d.y);
                 if (dl > 1.f) direction = d / dl;
@@ -328,24 +354,45 @@ public:
                 perShotFeel = 1.f / std::sqrt(std::sqrt(static_cast<float>(n)));
             }
 
-            const uint32_t boltId = m_ef->createBullet(*m_em, spawnPos, direction * bulletSpeed,
-                bulletAngle, *m_lua, m_worldId);
-            if (gear.plasmaDmgMul != 1.f) {
-                const size_t bi = m_em->getEntityIndex(boltId);
-                if (bi != (size_t)-1 && bi < m_em->bullets.size()) m_em->bullets[bi].damage *= gear.plasmaDmgMul;
-            }
-            // Painted plasma. The bolt is the player's colour; the Rift stays violet.
-            if (refit) {
-                const size_t bi = m_em->getEntityIndex(boltId);
-                if (bi != (size_t)-1 && bi < m_em->renders.size()) {
-                    const sf::Color pc = playerStats.livery.paint.plasma;
-                    m_em->renders[bi].shape.setFillColor(pc);
-                    m_em->renders[bi].shape.setOutlineColor(sf::Color(
-                        std::min(255, pc.r + 60), std::min(255, pc.g + 60), std::min(255, pc.b + 60)));
+            const auto fireBolt = [&](sf::Vector2f dir, float ang) {
+                // 6.8: the bolt leaves with the ship's forward speed on top of its own.
+                const uint32_t id = m_ef->createBullet(*m_em, spawnPos, dir * (bulletSpeed + inheritSpeed(playerIdx, dir)),
+                    ang, *m_lua, m_worldId);
+                if (gear.rangeMul != 1.f) {
+                    const size_t bi = m_em->getEntityIndex(id);
+                    if (bi != (size_t)-1 && bi < m_em->bullets.size()) m_em->bullets[bi].lifetime *= gear.rangeMul;
+                }
+                // Cogitator rigs and the gun's own rarity (a looted Purple Repeater hits harder).
+                if (gear.plasmaDmgMul != 1.f || playerStats.primaryScale != 1.f) {
+                    const size_t bi = m_em->getEntityIndex(id);
+                    if (bi != (size_t)-1 && bi < m_em->bullets.size())
+                        m_em->bullets[bi].damage *= gear.plasmaDmgMul * playerStats.primaryScale;
+                }
+                // Painted plasma. The bolt is the player's colour; the Rift stays violet.
+                if (refit) {
+                    const size_t bi = m_em->getEntityIndex(id);
+                    if (bi != (size_t)-1 && bi < m_em->renders.size()) {
+                        const sf::Color pc = playerStats.livery.paint.plasma;
+                        m_em->renders[bi].shape.setFillColor(pc);
+                        m_em->renders[bi].shape.setOutlineColor(sf::Color(
+                            std::min(255, pc.r + 60), std::min(255, pc.g + 60), std::min(255, pc.b + 60)));
+                    }
+                }
+                return id;
+            };
+            const uint32_t boltId = fireBolt(direction, bulletAngle);
+            // Echo Cogitator (6.7): every 6th bolt fires twice, the echo a hair off-line.
+            if (playerStats.fx & fx::ECHO) {
+                if (++m_echoCount >= 6) {
+                    m_echoCount = 0;
+                    const float a = (bulletAngle - 90.f + 2.5f) * 3.14159f / 180.f;
+                    fireBolt({ std::cos(a), std::sin(a) }, bulletAngle + 2.5f);
+                    m_em->spawnShockRing(spawnPos, 3.f, 22.f, 0.14f, playerStats.livery.paint.plasma, 2.f, 220.f);
                 }
             }
             playerStats.shootTimer = (*m_lua)["fire_rate"].get_or(0.2f)
-                * (refit ? kit.fireIntervalScale : 1.f) / std::max(0.1f, gear.fireRateMul);
+                * (refit ? kit.fireIntervalScale : 1.f)
+                / std::max(0.1f, gear.fireRateMul * playerStats.fxFireRateMul * playerStats.primaryScale2);
 
             playerStats.energyDrive = std::max(0.f, playerStats.energyDrive - shotEnergy);
             addHeat(playerStats, shotHeat, playerTf.position);
@@ -378,7 +425,7 @@ public:
                     });
             }
         }
-        else if (fireHeld && playerStats.weaponOverheated && m_denyCooldown <= 0.f) {
+        else if (playerStats.primaryStock && fireHeld && playerStats.weaponOverheated && m_denyCooldown <= 0.f) {
             m_denyCooldown = 0.25f;
             spawnDenyPuff(playerTf);
         }
@@ -746,6 +793,7 @@ private:
             if (!bullet.isEnemyBullet && !bullet.isRiftBolt && !bullet.isReflected) {
                 float maxLifetime = (*m_lua)["bullet_lifetime"].get_or(1.5f);
                 float ratio = std::max(0.f, bullet.lifetime / maxLifetime);
+                if (bullet.armsRound) ratio = std::clamp(bullet.lifetime / std::max(0.01f, bullet.life0 * 0.4f), 0.f, 1.f);
                 auto& shape = m_em->renders[i].shape;
                 sf::Color outlineCol = shape.getOutlineColor();
                 sf::Color fillCol = shape.getFillColor();
@@ -776,6 +824,14 @@ private:
     void detonate(size_t boltIdx, size_t playerIdx, PlayerComponent& playerStats) {
         const sf::Vector2f boltPos = m_em->transforms[boltIdx].position;
 
+        // Rift Siphon (6.7): every enemy the detonation catches refunds energy,
+        // paid on the way out whichever mode it was.
+        int siphon = 0;
+        struct SiphonPay {
+            int& n; PlayerComponent& ps; float per;
+            ~SiphonPay() { if (n > 0) ps.energyDrive = std::min(ps.maxEnergyDrive, ps.energyDrive + per * n); }
+        } siphonPay{ siphon, playerStats, 0.f };
+
         float nearestDist = FLT_MAX;
         size_t nearestIdx = (size_t)-1;
         BodyType nearestType = BodyType::Asteroid;
@@ -805,7 +861,8 @@ private:
             }
         }
 
-        const float impactThreshold = 40.f;
+        // Rift Amplifier (6.8b): a bigger SYSTEMS OVERLOAD hitbox.
+        const float impactThreshold = (playerStats.fx & fx::RIFT_SIPHON) ? wcfg("rift_amp_overload_reach", 75.f) : 40.f;
 
         // ---- MODE 1: AIR BURST ----
         if (nearestIdx == (size_t)-1 || nearestDist > impactThreshold) {
@@ -813,7 +870,8 @@ private:
             const float power = playerStats.kit.valid ? playerStats.kit.riftPower : 1.f;
             const float burstRadius = (*m_lua)["rift_burst_radius"].get_or(120.f) * std::sqrt(power)
                 * playerStats.gear.riftRadiusMul;
-            const float burstDamage = (*m_lua)["rift_burst_damage"].get_or(20.f) * power * playerStats.gear.riftDmgMul;
+            const float burstDamage = (*m_lua)["rift_burst_damage"].get_or(20.f) * power * playerStats.gear.riftDmgMul
+                * playerStats.heavyScale;
             const float burstKnock = wcfg("rift_burst_knockback", 420.f);
 
             m_em->addDebugAoE(boltPos, impactThreshold, sf::Color(0, 255, 200, 255), 0.5f);
@@ -867,10 +925,14 @@ private:
                 else if (ud2->type == BodyType::Asteroid) {
                     int reward = m_em->scoreRewards[j];
                     if (reward < 50) m_em->healths[j].currentHp = -1.f;
-                    else             m_em->healths[j].currentHp -= burstDamage * (0.5f + falloff);
+                    else             m_em->healths[j].currentHp -= burstDamage * (0.5f + falloff) * playerStats.fxDmgMul;
                 }
                 else {
-                    m_em->healths[j].currentHp -= burstDamage * (0.5f + falloff);
+                    m_em->healths[j].currentHp -= burstDamage * (0.5f + falloff) * playerStats.fxDmgMul;
+                    if (ud2->type == BodyType::Enemy) {
+                        m_em->fxDealt += burstDamage * (0.5f + falloff) * playerStats.fxDmgMul;
+                        (void)siphon;   // Rift Siphon's refund went with 6.8b (it's the Rift Amplifier now)
+                    }
 
                     // Enemies notice being caught in an explosion. Without
                     // this, AoE damage silently bypassed the damage sense and
@@ -935,8 +997,10 @@ private:
             m_em->sfx("player.rift.overload", boltPos);
             const float riftDamage = (*m_lua)["rift_damage"].get_or(45.f)
                 * wcfg("rift_overload_multiplier", 4.f)
-                * (playerStats.kit.valid ? playerStats.kit.riftPower : 1.f) * playerStats.gear.riftDmgMul;
-            m_em->healths[nearestIdx].currentHp -= riftDamage;
+                * (playerStats.kit.valid ? playerStats.kit.riftPower : 1.f) * playerStats.gear.riftDmgMul
+                * playerStats.heavyScale;
+            m_em->healths[nearestIdx].currentHp -= riftDamage * playerStats.fxDmgMul;
+            m_em->fxDealt += riftDamage * playerStats.fxDmgMul;
             m_em->healths[nearestIdx].stunTimer = wcfg("rift_overload_stun", 2.5f);
             m_em->enemies[nearestIdx].hitFlashTimer = 0.25f;
             m_em->enemies[nearestIdx].timesHit += 2;
@@ -1102,7 +1166,7 @@ private:
             return;
         }
 
-        ps.weaponHeat = std::min(ps.maxWeaponHeat, ps.weaponHeat + amount);
+        ps.weaponHeat = std::min(ps.maxWeaponHeat, ps.weaponHeat + amount * ps.fxHeatMul * ps.gear.heatCutMul);   // Gland; heat cut (6.8)
         ps.heatCoolDelay = wcfg("heat_cool_delay", 0.40f);
 
         if (ps.weaponHeat >= ps.maxWeaponHeat && !ps.weaponOverheated) {
@@ -1157,6 +1221,26 @@ private:
 
     /// Ship-local pixels -> world pixels. Local forward is (0,-1); rotation is
     /// clockwise-positive degrees, matching tf.rotation everywhere else.
+    /// 6.8: barrels converge on the cursor's distance (refit.gun_convergence_min
+    /// .. _max), not a fixed range, so every barrel hits where you point.
+    float convergence(const PlayerComponent& ps, const TransformComponent& tf) const {
+        if (!ps.aimValid) return rcfg("gun_convergence", 520.f);
+        if (ps.aimEdge) return rcfg("gun_convergence_max", 1200.f);   // aiming past the screen
+        const sf::Vector2f d = ps.aimWorld - tf.position;
+        return std::clamp(std::sqrt(d.x * d.x + d.y * d.y),
+            rcfg("gun_convergence_min", 250.f), rcfg("gun_convergence_max", 1200.f));
+    }
+
+    /// 6.8: speed a round adds from the ship: the forward part of the ship's
+    /// velocity along `dir`, never negative (flying away never slows a shot,
+    /// strafing never bends one). weapon.inherit_velocity scales it.
+    float inheritSpeed(size_t pi, sf::Vector2f dir) const {
+        if (pi == (size_t)-1 || pi >= m_em->physics.size() || !b2Body_IsValid(m_em->physics[pi].bodyId)) return 0.f;
+        const b2Vec2 v = b2Body_GetLinearVelocity(m_em->physics[pi].bodyId);
+        const float along = (v.x * dir.x + v.y * dir.y) * SCALE;
+        return std::max(0.f, along) * wcfg("inherit_velocity", 1.f);
+    }
+
     static sf::Vector2f localToWorld(const TransformComponent& tf, sf::Vector2f local) {
         const float r = tf.rotation * 3.14159f / 180.f;
         const float c = std::cos(r), s = std::sin(r);
@@ -1218,6 +1302,7 @@ private:
     sol::state* m_lua = nullptr;
 
     float m_denyCooldown = 0.f;
+    int   m_echoCount = 0;            ///< Echo Cogitator: bolts since the last echo
     bool  m_riftKeyWasDown = false;   ///< Edge detection: RMB detonates on a fresh press
     bool  m_riftRearmLock = false;    ///< Set by an RMB detonation; cleared on release
 };

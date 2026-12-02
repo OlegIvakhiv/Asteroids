@@ -51,6 +51,7 @@
 #include "utils/LevelGen.hpp"
 #include "utils/ZoneArchetypes.hpp"
 #include "utils/UiPalette.hpp"
+#include "utils/DevState.hpp"
 #include <SFML/Graphics.hpp>
 #include <sol/sol.hpp>
 #include <array>
@@ -85,6 +86,10 @@ public:
     }
     void setUse(UseFn f) { m_useFn = std::move(f); }
     void setDrop(DropFn f) { m_dropFn = std::move(f); }
+    /// Dev tools: the ARMORY tab shows while DevState::armory is on.
+    void setDev(const DevState* d) { m_devState = d; }
+    /// Open straight onto the armory (the dev menu's OPEN THE ARMORY).
+    void showArmory() { m_leftOpen = true; m_leftPage = 2; }
 
     /// On the way in. Every opening seats the slots anew.
     void open(bool locked) {
@@ -112,6 +117,7 @@ public:
         m_ui.begin(realDt);
         const float dt = std::clamp(realDt, 0.f, 0.1f);
         m_time += dt;
+        m_inv->setCargoExtra(static_cast<int>(m_inv->totals()[inv::S_CARGO]));   // Cargo Racks (6.7)
         m_runTime = runTime;
         m_sector = sectorIndex;
         if (m_closing) m_closeT += dt; else m_animT += dt;
@@ -210,7 +216,14 @@ private:
     float m_shipScale = 5.2f;
     sf::Transform m_shipXf;
 
-    static R cargoRect(int i) { return { 96.f + (i % 9) * 70.f, 870.f + (i / 9) * 70.f, 64.f, 64.f }; }
+    /// Two rows; Cargo Rack rigs (6.7) add columns, and the cells narrow to fit.
+    R cargoRect(int i) const {
+        const int n = m_inv ? static_cast<int>(m_inv->cargo.size()) : 18;
+        const int cols = std::max(9, (n + 1) / 2);
+        const float pitch = 630.f / cols;
+        const float s = std::min(64.f, pitch - 6.f);
+        return { 96.f + (i % cols) * pitch, 870.f + (i / cols) * 70.f, s, s };
+    }
     static R beltRect(int i) { return { 768.f + i * 64.f, 890.f, 58.f, 58.f }; }
     static R rigRect(int r) { return { 1470.f, 218.f + r * 92.f, 296.f, 80.f }; }
     static R rigIcon(int r) { const R b = rigRect(r); return { b.x, b.y + 2.f, 76.f, 76.f }; }
@@ -218,7 +231,10 @@ private:
     float leftX() const { return -460.f + 460.f * m_leftT; }
     float rightX() const { return DW - 460.f * m_rightT; }
     /// Two tabs on the left edge share one slide-out: 0 STATS, 1 CRAFT.
-    R leftTab(int page) const { return { leftX() + 460.f, page == 0 ? 300.f : 490.f, 36.f, 170.f }; }
+    R leftTab(int page) const {
+        if (armoryOn()) return { leftX() + 460.f, 230.f + page * 180.f, 36.f, 168.f };   // three tabs
+        return { leftX() + 460.f, page == 0 ? 300.f : 490.f, 36.f, 170.f };
+    }
     R rightTab() const { return { rightX() - 36.f, 380.f, 36.f, 200.f }; }
 
     /// Seat the five hanging slots round the ship: each anchored to the part
@@ -768,12 +784,158 @@ private:
             ui::fill(T(), x, 72.f, 460.f, PANEL_H, PANEL);
             ui::fill(T(), x + 459.f, 72.f, 1.f, PANEL_H, LINE_MID);
             if (m_leftPage == 0) drawStats(x + 32.f, 90.f, 396.f);
-            else drawCraft(x + 32.f, 90.f, 396.f);
+            else if (m_leftPage == 1) drawCraft(x + 32.f, 90.f, 396.f);
+            else drawArmory(x + 32.f, 90.f, 396.f);
         }
-        const bool s = m_leftOpen && m_leftPage == 0, c = m_leftOpen && m_leftPage == 1;
+        if (m_leftPage == 2 && !armoryOn()) { m_leftPage = 0; m_leftOpen = false; }
+        const bool s = m_leftOpen && m_leftPage == 0, c = m_leftOpen && m_leftPage == 1, a = m_leftOpen && m_leftPage == 2;
         tab(leftTab(0), s ? "< HIDE" : "STATS >", ui::CYAN, false);
         tab(leftTab(1), c ? "< HIDE" : "CRAFT >", ui::AMBER, false);
+        if (armoryOn()) tab(leftTab(2), a ? "< HIDE" : "ARMORY >", sf::Color(255, 120, 90), false);
     }
+
+    // ========================================================================
+    // THE ARMORY (dev, 6.6): every catalogue item at any rarity
+    // ========================================================================
+    // Shown only while DevState::armory is on (dev menu, PLAYER tab). LMB puts
+    // a fresh roll of the item into the hold; RMB puts it in and fits it at
+    // once (consumables go to the belt). It ignores the combat lock: it is a
+    // test bench, not part of the game.
+    static constexpr int ARM_COLS = 8;
+    static constexpr float ARM_CELL = 48.f;
+
+    bool armoryOn() const { return m_devState && m_devState->armory; }
+
+    /// Every item, grouped by slot, alphabetical inside a slot.
+    std::vector<int> armoryItems() const {
+        std::vector<int> v;
+        if (!m_inv || !m_inv->cat) return v;
+        for (int id = 0;; ++id) {
+            const inv::ItemDef* d = m_inv->cat->get(id);
+            if (!d) break;
+            v.push_back(id);
+        }
+        std::stable_sort(v.begin(), v.end(), [&](int a, int b) {
+            const inv::ItemDef* da = m_inv->cat->get(a);
+            const inv::ItemDef* db = m_inv->cat->get(b);
+            if (da->slot != db->slot) return static_cast<int>(da->slot) < static_cast<int>(db->slot);
+            return da->name < db->name;
+        });
+        return v;
+    }
+    R armTierBtn(int t) const { return { leftX() + 32.f + t * 80.f, 150.f, 74.f, 28.f }; }
+    R armCell(int i) const {
+        return { leftX() + 32.f + (i % ARM_COLS) * ARM_CELL, 196.f + (i / ARM_COLS) * ARM_CELL, ARM_CELL - 4.f, ARM_CELL - 4.f };
+    }
+    R armBtn(int k) const { return { leftX() + 32.f + k * 134.f, 72.f + PANEL_H - 50.f, 126.f, 32.f }; }
+    R rangeBtn() const { return { leftX() + 32.f, 72.f + PANEL_H - 90.f, 394.f, 32.f }; }
+
+    /// The tier this item will actually come in (its own range wins).
+    int armTierFor(const inv::ItemDef* d) const { return std::clamp(m_armTier, d->minTier, d->maxTier); }
+
+    void armoryGive(int id, bool fitNow) {
+        const inv::ItemDef* d = m_inv->cat->get(id);
+        if (!d) return;
+        const int tier = armTierFor(d);
+        const int count = d->slot == inv::Slot::Consumable ? std::max(1, d->maxStack) : 1;
+        if (!m_inv->add(m_inv->cat->make(id, tier, m_inv->rng, count))) {
+            say("THE HOLD IS FULL - CLEAR IT FIRST", true);
+            sfx("term.sealed");
+            return;
+        }
+        std::string what = d->name + " (" + tierName(inv::Item{ id, static_cast<std::uint8_t>(tier), 1 }, d) + ")";
+        if (fitNow && d->slot != inv::Slot::Consumable) {
+            // The newest copy in the hold: the last cargo slot holding this def.
+            for (int i = static_cast<int>(m_inv->cargo.size()) - 1; i >= 0; --i) {
+                const inv::Item& it = m_inv->cargo[i];
+                if (it.empty() || it.def != id) continue;
+                const inv::Loc from{ inv::Loc::Cargo, i };
+                const inv::Loc to = m_inv->quickFitTarget(from);
+                if (to.valid() && m_inv->move(from, to)) { say("FITTED " + what, false); sfx("term.refit.mount"); return; }
+                break;
+            }
+            say("IN THE HOLD: " + what + " (NO SLOT TO FIT)", false);
+        }
+        else say("INTO THE " + std::string(d->slot == inv::Slot::Consumable ? "BELT / HOLD: " : "HOLD: ") + what, false);
+        sfx("term.select");
+    }
+
+    void armoryInput(const sf::Vector2f& m, bool pressed, bool rPressed) {
+        for (int t = 0; t < 5; ++t) if (pressed && armTierBtn(t).has(m)) { m_armTier = t; sfx("term.hover"); return; }
+        const std::vector<int> items = armoryItems();
+        for (int i = 0; i < static_cast<int>(items.size()); ++i)
+            if ((pressed || rPressed) && armCell(i).has(m)) { armoryGive(items[i], rPressed); return; }
+        if (pressed && armBtn(0).has(m)) {
+            for (auto& it : m_inv->cargo) it = inv::Item{};
+            say("HOLD CLEARED", false); sfx("term.select"); m_sel = {}; return;
+        }
+        if (pressed && armBtn(1).has(m) && m_em) { m_em->scrap += 1000; say("+1000 SCRAP", false); sfx("term.select"); return; }
+        // Target dummies (6.8b). Needs flight, so the screen closes.
+        if (pressed && rangeBtn().has(m)) { m_dummyReq = true; sfx("term.select"); beginClose(); return; }
+        if (pressed && armBtn(2).has(m)) {
+            int n = 0;
+            for (int id : items) {
+                const inv::ItemDef* d = m_inv->cat->get(id);
+                if (d && d->slot == inv::Slot::Consumable && m_inv->add(m_inv->cat->make(id, 2, m_inv->rng, std::max(1, d->maxStack)))) ++n;
+            }
+            say(n ? "CONSUMABLES TOPPED UP" : "NO ROOM FOR CONSUMABLES", n == 0); sfx("term.select"); return;
+        }
+    }
+
+    void drawArmory(float x, float y, float w) {
+        txt("ARMORY // DEV", x, y, 20, sf::Color(255, 120, 90));
+        txt("EVERY ITEM. LMB = INTO THE HOLD. RMB = FIT IT NOW.", x, y + 28.f, 10, DIM);
+        txt("PICK A RARITY (AN ITEM'S OWN RANGE WINS):", x, y + 44.f, 10, DIM);
+        const sf::Vector2f m = mouse();
+        for (int t = 0; t < 5; ++t) {
+            const R b = armTierBtn(t);
+            const inv::Rarity& ra = m_inv->cat->rarity(t);
+            const bool on = m_armTier == t;
+            box(b, on ? ui::alpha(ra.color, 0.35f) : CELL, on ? ra.color : (b.has(m) ? LINE_MID : LINE_LOW), on ? 2.f : 1.f);
+            txtFit(ra.name, b.x + 6.f, b.y + 8.f, 10, on ? ui::TEXT : LABEL, b.w - 10.f, 8);
+        }
+        const std::vector<int> items = armoryItems();
+        int hover = -1;
+        inv::Slot last = inv::Slot::None;
+        for (int i = 0; i < static_cast<int>(items.size()); ++i) {
+            const inv::ItemDef* d = m_inv->cat->get(items[i]);
+            const R c = armCell(i);
+            const int tier = armTierFor(d);
+            const inv::Item ghost{ items[i], static_cast<std::uint8_t>(tier), 1 };
+            const bool over = c.has(m);
+            if (over) hover = i;
+            box(c, over ? ui::alpha(tierColor(ghost, d), 0.25f) : CELL, d->slot != last ? ui::alpha(ui::CYAN, 0.6f) : LINE_LOW);
+            last = d->slot;
+            outline(T(), c.x, c.y + c.h - 3.f, c.w, 3.f, tierColor(ghost, d), 1.f);
+            if (d->rakshari() && tier >= 3) inv::Icons::get().frame(T(), tier >= 4, c.x + 2.f, c.y + 2.f, c.w - 4.f);
+            inv::Icons::get().draw(T(), d->icon, c.x + 5.f, c.y + 4.f, c.w - 10.f);
+        }
+        // Hovered: what you'd get.
+        const float iy = 196.f + ((static_cast<int>(items.size()) + ARM_COLS - 1) / ARM_COLS) * ARM_CELL + 8.f;
+        if (hover >= 0) {
+            const inv::ItemDef* d = m_inv->cat->get(items[hover]);
+            const int tier = armTierFor(d);
+            const inv::Item ghost{ items[hover], static_cast<std::uint8_t>(tier), 1 };
+            txtFit(d->name, x, iy, 14, ui::TEXT, w);
+            txtFit(tierName(ghost, d) + " - " + inv::slotName(d->slot) + (d->stock ? " - STOCK" : "") + " - " + d->origin,
+                x, iy + 20.f, 10, tierText(ghost, d), w);
+            wrap(d->line, x, iy + 36.f, w, 10, LABEL, 2);
+        }
+        else txt("HOVER AN ITEM. CYAN EDGE = A NEW SLOT GROUP.", x, iy, 10, DEAD);
+        {
+            const R b = rangeBtn();
+            box(b, b.has(m) ? ui::alpha(sf::Color(255, 120, 90), 0.2f) : CELL, b.has(m) ? sf::Color(255, 120, 90) : LINE_MID);
+            txtFit("TARGET DUMMIES: SMALL / MEDIUM / LARGE, NO HUNT (AGAIN = CLEAR)", b.x + 8.f, b.y + 10.f, 10, ui::TEXT, b.w - 12.f, 8);
+        }
+        const char* labels[3] = { "CLEAR HOLD", "+1000 SCRAP", "FILL CONSUMABLES" };
+        for (int k = 0; k < 3; ++k) {
+            const R b = armBtn(k);
+            box(b, b.has(m) ? ui::alpha(sf::Color(255, 120, 90), 0.2f) : CELL, b.has(m) ? sf::Color(255, 120, 90) : LINE_MID);
+            txtFit(labels[k], b.x + 8.f, b.y + 10.f, 10, ui::TEXT, b.w - 12.f, 8);
+        }
+    }
+
+
 
     // ========================================================================
     // THE FABRICATOR (crafting consumables for scrap)
@@ -1032,7 +1194,7 @@ private:
         }
 
         // ---- tabs ----
-        for (int pg = 0; pg < 2; ++pg) if (pressed && leftTab(pg).has(m)) {
+        for (int pg = 0; pg < (armoryOn() ? 3 : 2); ++pg) if (pressed && leftTab(pg).has(m)) {
             if (m_leftOpen && m_leftPage == pg) m_leftOpen = false;
             else { m_leftOpen = true; m_leftPage = pg; }
             sfx("term.select");
@@ -1043,6 +1205,8 @@ private:
             const std::vector<int> cs = craftables();
             for (int i = 0; i < static_cast<int>(cs.size()); ++i) if (craftBtn(i).has(m)) { startCraft(cs[i]); return; }
         }
+        if ((pressed || rPressed) && m_leftOpen && m_leftPage == 2 && armoryOn() && m_leftT > 0.9f
+            && m.x < leftX() + 460.f && m.y > 72.f && m.y < 72.f + PANEL_H) { armoryInput(m, pressed, rPressed); return; }
         if (pressed && rightTab().has(m)) { m_rightOpen = !m_rightOpen; sfx("term.select"); return; }
         const bool overLeft = m_leftT > 0.02f && m.x < leftX() + 460.f && m.y > 72.f && m.y < 72.f + PANEL_H;
         const bool overRight = m_rightT > 0.02f && m.x > rightX() && m.y > 72.f && m.y < 72.f + PANEL_H;
@@ -1591,9 +1755,7 @@ private:
         if (!d->specs.empty()) {
             txt("SPECS", x, y, 12, ui::CYAN); ui::fill(T(), x, y + 18.f, w, 1.f, LINE_LOW); y += 26.f;
             for (const auto& s : d->specs) { txt(s.first, x, y, 12, LABEL); txtR(s.second, x + 300.f, y, 12, ui::TEXT); y += 19.f; }
-            const bool gun = (d->slot == inv::Slot::Primary && d->key != "plasma_repeater") || (d->slot == inv::Slot::Heavy && d->key != "rift_bolt");
-            if (gun) { txt("FIRES AS THE STOCK GUN UNTIL THE WEAPONS STAGE", x, y + 2.f, 11, DEAD); y += 18.f; }
-            y += 10.f;
+            y += 10.f;   // (the "fires as the stock gun" note went with 6.5)
         }
         const float colX = x + 400.f;   // compare column
         float yS = y;
@@ -1631,10 +1793,7 @@ private:
                 txtR(q.to, cx + 320.f, cy, 12, q.better ? GOOD : BAD);
                 cy += 19.f;
             }
-            for (const Delta& q : deltas)
-                if (q.name == "THORNS" || q.name == "CARGO SLOTS") {
-                    txt("THORNS AND CARGO SLOTS: NOT IN FLIGHT YET", cx, cy + 4.f, 10, DEAD); break;
-                }
+            (void)cy;
         }
         // close
         const R c = infoClose();
@@ -1699,15 +1858,92 @@ private:
         b.riftDmg = L["rift_damage"].get_or(130.f) * (refit ? ps.kit.riftPower : 1.f);
         b.riftCharge = L["rift_charge_time"].get_or(0.5f);
         b.riftRadius = L["rift_burst_radius"].get_or(150.f);
+        if (sol::optional<sol::table> wt = L["weapon"]) b.riftCooldown = (*wt)["rift_cooldown"].get_or(2.f);
         b.dashDist = feel.dashDistancePx; b.dashDur = feel.dashDuration; b.iframes = feel.dashIframes;
         b.parry = L["parry_window"].get_or(0.3f) * feel.parryWindow;
         b.turn = refit ? ps.kit.agilityScale : 1.f;
         b.magnet = L["scrap"]["magnet_radius"].get_or(150.f);
         b.capacity = capacityBase();
-        b.cargo = static_cast<float>(m_inv->cargo.size());
+        b.cargo = static_cast<float>(m_inv->cargoBase);   // Cargo Racks add on top (6.7)
         b.barrels = refit ? ps.kit.primaryCount : 1;
         b.loadThrust = 1.f;
         return b;
+    }
+
+    /// The active Primary of a set of gear (6.5): its own numbers, its rarity,
+    /// the frame's barrels. The stock Repeater keeps the plasma numbers.
+    void weaponOf(const inv::Inventory& iv, inv::ShipBase& b) const {
+        if (!iv.cat || !m_lua || !m_em) return;
+        const int f = iv.primarySlot();
+        const inv::ItemDef* d = iv.cat->get(iv.effectiveDef(f));
+        if (!d) return;
+        const inv::Item& it = iv.fit[f];
+        const inv::TierK tk = it.empty() ? inv::TierK{} : iv.cat->tierK(it.tier, d);
+        const float scale = tk.main, s2 = tk.sec;   // 6.8: damage / rate, speed, range
+        b.plasmaDmg *= scale;
+        b.interval /= s2;
+        b.boltSpeed *= s2;
+        b.range = b.boltSpeed * 1.5f;   // plasma: bullet_lifetime
+        if (m_lua) b.range = b.boltSpeed * (*m_lua)["bullet_lifetime"].get_or(1.5f);
+        if (d->stock) return;
+        sol::optional<sol::table> items = (*m_lua)["items"];
+        if (!items) return;
+        sol::optional<sol::table> row = (*items)[d->key];
+        if (!row) return;
+        sol::optional<sol::table> wo = (*row)["weapon"];
+        if (!wo) return;
+        const sol::table& w = *wo;
+        const size_t pi = m_em->getEntityIndex(m_playerEntityId);
+        const bool refit = pi != (size_t)-1 && pi < m_em->players.size() && m_em->players[pi].kit.valid;
+        const ship::KitProfile* kit = refit ? &m_em->players[pi].kit : nullptr;
+        const std::string kind = w["kind"].get_or(std::string());
+        if (kind == "flame" || kind == "beam") {
+            b.heldPrimary = true;
+            b.plasmaDmg = w["dps_max"].get_or(w["dps"].get_or(0.f)) * std::sqrt(static_cast<float>(std::max(1, b.barrels))) * scale;
+            b.interval = w["tick"].get_or(0.1f);
+            b.boltSpeed = 0.f;
+            b.range = w["range"].get_or(400.f) * s2;
+            b.shotEnergy = w["energy_per_s"].get_or(0.f);
+            return;
+        }
+        float dmg = w["damage"].get_or(10.f);
+        if (kind == "pellets") dmg *= w["pellets"].get_or(1);
+        else if (kind == "seeker") dmg += w["blast_damage"].get_or(0.f);
+        else if (kind == "needle") dmg += w["burst"].get_or(0.f);
+        b.plasmaDmg = dmg * scale;
+        b.interval = w["interval"].get_or(0.2f) * (kit ? kit->fireIntervalScale : 1.f) / s2;
+        b.boltSpeed = kind == "chain" ? 0.f : w["speed"].get_or(800.f) * s2;
+        b.range = kind == "chain" ? w["range"].get_or(400.f) * s2 : b.boltSpeed * w["life"].get_or(1.f);
+        b.shotEnergy = w["energy"].get_or(3.f) * (kit ? kit->shotEnergyScale : 1.f);
+    }
+
+    /// The fitted Heavy (6.6): damage, charge and blast radius of the gun
+    /// itself. The stock Rift keeps its own numbers (rarity scales them).
+    void heavyOf(const inv::Inventory& iv, inv::ShipBase& b) const {
+        if (!iv.cat || !m_lua) return;
+        const inv::ItemDef* d = iv.cat->get(iv.effectiveDef(inv::FIT_HEAVY));
+        if (!d) return;
+        const inv::Item& it = iv.fit[inv::FIT_HEAVY];
+        const inv::TierK tk = it.empty() ? inv::TierK{} : iv.cat->tierK(it.tier, d);
+        const float scale = tk.main, s2 = tk.sec;   // 6.8
+        b.riftDmg *= scale;
+        b.riftCharge /= s2;
+        b.riftCooldown /= s2;
+        if (d->stock) return;
+        sol::optional<sol::table> items = (*m_lua)["items"];
+        if (!items) return;
+        sol::optional<sol::table> row = (*items)[d->key];
+        if (!row) return;
+        sol::optional<sol::table> wo = (*row)["weapon"];
+        if (!wo) return;
+        const sol::table& w = *wo;
+        const std::string kind = w["kind"].get_or(std::string());
+        float dmg = w["damage"].get_or(0.f);
+        if (kind == "barb") dmg *= w["count"].get_or(3);
+        b.riftDmg = dmg * scale;
+        b.riftCharge = w["charge"].get_or(0.f) / s2;
+        b.riftCooldown = w["cooldown"].get_or(1.f) / s2;
+        b.riftRadius = kind == "limpet" ? w["blast_radius"].get_or(0.f) : 0.f;
     }
 
     /// The deflector a set of gear carries (its own numbers are the base).
@@ -1725,6 +1961,8 @@ private:
     std::vector<inv::StatLine> statsFor(const inv::Inventory& iv) const {
         inv::ShipBase b = frameBase();
         shieldOf(iv, b);
+        weaponOf(iv, b);
+        heavyOf(iv, b);
         inv::Totals t = iv.totals();
         t[inv::S_SHIELD_CAP] = 0.f; t[inv::S_SHIELD_REGEN] = 0.f;   // the deflector's own numbers are its base
         const float cap = b.capacity * (1.f + t[inv::S_LOAD_CAP] / 100.f);
@@ -1812,7 +2050,13 @@ private:
     int   m_splitN = 1;
 
     // panels
-    int   m_leftPage = 0;          ///< 0 STATS, 1 CRAFT
+    int   m_leftPage = 0;          ///< 0 STATS, 1 CRAFT, 2 ARMORY (dev)
+    const DevState* m_devState = nullptr;
+    bool m_dummyReq = false;     ///< ARMORY > TARGET DUMMIES (6.8b)
+public:
+    bool takeDummyRequest() { const bool r = m_dummyReq; m_dummyReq = false; return r; }
+private:
+    int   m_armTier = 2;           ///< the armory's rarity (0..4)
     // the fabricator
     int   m_fabDef = -1, m_fabLast = -1;
     float m_fabT = 0.f, m_fabTotal = 0.8f, m_fabFlash = 0.f;

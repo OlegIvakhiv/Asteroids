@@ -15,6 +15,12 @@
  * Two deflector properties (regen delay, break recovery) are plain seconds
  * where lower is better; they scale the other way and are flagged.
  *
+ * 6.8 RARITY (Design 6.8 §1): catalogue numbers are written at GREY, the
+ * stock level, so a Grey item is never worse than stock. Each tier has two
+ * scales: MAIN (damage, HP, capacity...) and SECONDARY (fire rate, speed,
+ * range, regen, timings: half the step). A DOWNSIDE never scales.
+ * Bonus stats come only from the item's own slot pool (items.lua bonus_pools).
+ *
  * ============================================================================
  * WHERE THE NUMBERS COME FROM
  * ============================================================================
@@ -55,6 +61,8 @@ namespace inv {
         S_HEAT_CAP, S_COOLING, S_VENT_WINDOW, S_OVERDRIVE,
         S_TURN, S_POISE, S_STAGGER_CUT, S_PARRY_WINDOW, S_PARRY_REFLECT,
         S_KINETIC, S_RAM_BASH, S_MAGNET, S_SCRAP_GAIN, S_LOAD_CAP, S_CARGO,
+        // 6.8: the slot pools' new stats
+        S_RANGE, S_HEAT_CUT, S_COOLDOWN_CUT, S_SHIELD_BREAK_CUT,
         S_COUNT
     };
 
@@ -91,12 +99,12 @@ namespace inv {
             { "dash_dist", "DASH DISTANCE", Unit::Pct, false, false },
             { "iframes", "DASH I-FRAMES", Unit::Pct, false, false },
             { "weapon_energy_cut", "WEAPON ENERGY CUT", Unit::Pct, false, false },
-            { "plasma_dmg", "PLASMA DAMAGE", Unit::Pct, false, false },
+            { "plasma_dmg", "PRIMARY DAMAGE", Unit::Pct, false, false },
             { "fire_rate", "FIRE RATE", Unit::Pct, false, false },
             { "proj_speed", "BOLT SPEED", Unit::Pct, false, false },
-            { "rift_dmg", "RIFT DAMAGE", Unit::Pct, false, false },
-            { "rift_charge_cut", "RIFT CHARGE CUT", Unit::Pct, false, false },
-            { "rift_radius", "BURST RADIUS", Unit::Pct, false, false },
+            { "rift_dmg", "HEAVY DAMAGE", Unit::Pct, false, false },
+            { "rift_charge_cut", "HEAVY CHARGE CUT", Unit::Pct, false, false },
+            { "rift_radius", "BLAST RADIUS", Unit::Pct, false, false },
             { "heat_cap", "HEAT CAPACITY", Unit::Pct, false, false },
             { "cooling", "COOLING", Unit::Pct, false, false },
             { "vent_window", "VENT WINDOW", Unit::Pct, false, false },
@@ -112,6 +120,10 @@ namespace inv {
             { "scrap_gain", "SCRAP GAIN", Unit::Pct, false, false },
             { "load_cap", "LOAD CAPACITY", Unit::Pct, false, false },
             { "cargo", "CARGO SLOTS", Unit::Flat, false, false },
+            { "range", "RANGE", Unit::Pct, false, false },
+            { "heat_cut", "WEAPON HEAT CUT", Unit::Pct, false, false },
+            { "cooldown_cut", "HEAVY COOLDOWN CUT", Unit::Pct, false, false },
+            { "shield_break_cut", "BREAK RECOVERY CUT", Unit::Pct, false, true },
         };
         return T[std::clamp(s, 0, S_COUNT - 1)];
     }
@@ -145,16 +157,29 @@ namespace inv {
         float value = 0.f;
         float lo = 0.f, hi = 0.f;   ///< the range it rolled in (for the quality bar)
     };
-    inline constexpr int MAX_ROLLS = 6;
+    inline constexpr int MAX_ROLLS = 10;   // 7 own (Interceptor Core) + 3 bonus (Purple), 6.8
 
     /// rig_stats: a stat's family and its range at each tier.
     struct RigStat { std::uint8_t stat = 0; std::string family; std::array<float, 5> lo{}, hi{}; };
 
-    /// Scale a value written at Blue to `tier` (see the header).
+    /// MAIN stats take a tier's full scale; everything else (rates, speeds,
+    /// regen, timings) the SECONDARY one, half the step (6.8).
+    inline bool isMainStat(int s) {
+        switch (s) {
+        case S_HULL: case S_RESIST: case S_MELEE: case S_THORNS: case S_SHIELD_CAP: case S_SHIELD_CAP_PCT:
+        case S_ENERGY: case S_ENERGY_PCT: case S_PLASMA_DMG: case S_RIFT_DMG: case S_KINETIC: case S_RAM_BASH:
+        case S_POISE: case S_HEAT_CAP: return true;
+        default: return false;
+        }
+    }
+
+    /// Scale a value written at one tier to another (k = the ratio of the two
+    /// tiers' scales). Lower-is-better timings get shorter; a downside (a
+    /// negative roll) never scales (6.8).
     inline float scaleTo(float v, float scaleFrom, float scaleTo, bool lowerBetter) {
         const float k = scaleTo / std::max(0.01f, scaleFrom);
         if (lowerBetter) return v / k;
-        return v >= 0.f ? v * k : v / k;
+        return v >= 0.f ? v * k : v;
     }
 
     // ========================================================================
@@ -169,12 +194,13 @@ namespace inv {
     struct ShipBase {
         float hp = 100, classDR = 0, poise = 80, energy = 100, regen = 20, turboPower = 2.5f, turboDrain = 40, dashCost = 15;
         float heatCap = 100, cooling = 34, vent = 50, overdrive = 4;
-        float plasmaDmg = 25, interval = 0.2f, boltSpeed = 800, shotEnergy = 6;
-        float riftDmg = 130, riftCharge = 0.5f, riftRadius = 150;
+        float plasmaDmg = 25, interval = 0.2f, boltSpeed = 800, shotEnergy = 6, range = 1200;
+        float riftDmg = 130, riftCharge = 0.5f, riftRadius = 150, riftCooldown = 2.f;
         float dashDist = 250, dashDur = 0.21f, iframes = 0.2f, parry = 0.3f, agility = 1, turn = 1;
         float magnet = 150, capacity = 40, cargo = 18, load = 0;
         int   barrels = 1;
         float loadThrust = 1.f;
+        bool  heldPrimary = false;   ///< flame / beam: per-second numbers
         bool  hasShield = false;
         float shieldCap = 0, shieldRegen = 0, shieldDelay = 0, shieldBreak = 0;
     };
@@ -229,7 +255,7 @@ namespace inv {
         v.push_back({ "HULL & SHIELD", "SHIELD REGEN", (b.hasShield ? b.shieldRegen : 0.f) * P(S_SHIELD_REGEN_PCT), 6, true, true });
         v.push_back({ "HULL & SHIELD", "POISE", b.poise * P(S_POISE), 0, true, true });
         v.push_back({ "HULL & SHIELD", "MELEE DAMAGE", t[S_MELEE] + t[S_RAM_BASH], 3, true, true });
-        v.push_back({ "HULL & SHIELD", "THORNS", t[S_THORNS], 3, true, false });
+        v.push_back({ "HULL & SHIELD", "THORNS", t[S_THORNS], 3, true, true });
 
         v.push_back({ "ENERGY", "POOL", (b.energy + t[S_ENERGY]) * P(S_ENERGY_PCT), 0, true, true });
         v.push_back({ "ENERGY", "REGEN", b.regen * P(S_REGEN), 6, true, true });
@@ -242,14 +268,19 @@ namespace inv {
         v.push_back({ "HEAT", "VENT WINDOW", 100.f * P(S_VENT_WINDOW), 3, true, true });
         v.push_back({ "HEAT", "OVERDRIVE", b.overdrive + t[S_OVERDRIVE], 4, true, true });
 
-        v.push_back({ "PRIMARY", "DAMAGE", b.plasmaDmg * P(S_PLASMA_DMG), 1, true, true });
-        v.push_back({ "PRIMARY", "INTERVAL", b.interval / std::max(0.1f, P(S_FIRE_RATE)), 4, false, true });
+        // 6.5: the active Primary's own numbers (InventoryScreen::weaponOf).
+        // Held weapons (flame, beam) read per second; 0 speed = instant.
+        v.push_back({ "PRIMARY", b.heldPrimary ? "DAMAGE / S" : "DAMAGE", b.plasmaDmg * P(S_PLASMA_DMG), 1, true, true });
+        v.push_back({ "PRIMARY", "INTERVAL", b.heldPrimary ? b.interval : b.interval / std::max(0.1f, P(S_FIRE_RATE)), 4, false, true });
         v.push_back({ "PRIMARY", "BOLT SPEED", b.boltSpeed * P(S_PROJ_SPEED), 0, true, true });
-        v.push_back({ "PRIMARY", "ENERGY / SHOT", b.shotEnergy * C(S_WEAPON_ENERGY_CUT), 1, false, true });
+        v.push_back({ "PRIMARY", "RANGE", b.range * P(S_RANGE) * (b.boltSpeed > 0.f ? P(S_PROJ_SPEED) : 1.f), 5, true, true });
+        v.push_back({ "PRIMARY", b.heldPrimary ? "ENERGY / S" : "ENERGY / SHOT", b.shotEnergy * C(S_WEAPON_ENERGY_CUT), 1, false, true });
 
-        v.push_back({ "HEAVY", "RIFT DAMAGE", b.riftDmg * P(S_RIFT_DMG), 0, true, true });
+        // 6.6: the active Heavy's own numbers (InventoryScreen::heavyOf).
+        v.push_back({ "HEAVY", "DAMAGE", b.riftDmg * P(S_RIFT_DMG), 0, true, true });
         v.push_back({ "HEAVY", "CHARGE TIME", b.riftCharge * C(S_RIFT_CHARGE_CUT), 4, false, true });
-        v.push_back({ "HEAVY", "BURST RADIUS", b.riftRadius * P(S_RIFT_RADIUS), 5, true, true });
+        v.push_back({ "HEAVY", "BLAST RADIUS", b.riftRadius * P(S_RIFT_RADIUS), 5, true, true });
+        v.push_back({ "HEAVY", "COOLDOWN", b.riftCooldown * C(S_COOLDOWN_CUT), 4, false, true });
 
         v.push_back({ "FLIGHT & DEFENCE", "THRUST", P(S_THRUST) * b.loadThrust, 7, true, true });
         v.push_back({ "FLIGHT & DEFENCE", "TURN RATE", b.turn * P(S_TURN), 7, true, true });
@@ -263,7 +294,7 @@ namespace inv {
         v.push_back({ "UTILITY", "MAGNET", b.magnet * P(S_MAGNET), 5, true, true });
         v.push_back({ "UTILITY", "SCRAP GAIN", 100.f * P(S_SCRAP_GAIN), 3, true, true });
         v.push_back({ "UTILITY", "LOAD CAPACITY", b.capacity * P(S_LOAD_CAP), 1, true, true });
-        v.push_back({ "UTILITY", "CARGO SLOTS", b.cargo + t[S_CARGO], 0, true, false });
+        v.push_back({ "UTILITY", "CARGO SLOTS", b.cargo + t[S_CARGO], 0, true, true });
         return v;
     }
 

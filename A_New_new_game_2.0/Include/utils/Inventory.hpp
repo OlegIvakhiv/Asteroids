@@ -103,8 +103,9 @@ namespace inv {
         float heal = 0.35f, healTime = 6.f;
         // Stats (ItemStats.hpp)
         std::vector<StatSpec> stats;   ///< the item's own, at tier `statsAt`
-        int statsAt = 2;               ///< the tier the numbers are written at (Blue)
+        int statsAt = 0;               ///< the tier the numbers are written at (Grey since 6.8)
         std::string family;            ///< rig family: rolls from rig_stats
+        std::string bonusFamily;       ///< a Named Rig's bonus pool (its sheet family, 6.8)
         std::string desc;              ///< the long text for the Info window
         std::vector<std::pair<std::string, std::string>> specs;   ///< display-only (weapons)
         int craftCost = 0;             ///< scrap to craft (consumables); 0 = can't
@@ -113,9 +114,13 @@ namespace inv {
     struct Rarity {
         std::string name, rakshari;
         sf::Color color, text;
-        float scale = 1.f;
+        float scale = 1.f;             ///< MAIN stats (damage, HP, capacity)
+        float scale2 = 1.f;            ///< SECONDARY stats (rates, speeds, range, timings) (6.8)
         int bonus = 0;                 ///< extra stats an item of this tier rolls
     };
+
+    /// An item's tier factors, relative to the tier its numbers are written at.
+    struct TierK { float main = 1.f, sec = 1.f; };
 
     /// The atlas order: assets/ui/items.png, 11 columns of 128 px cells.
     inline const std::vector<std::string>& atlasNames() {
@@ -183,8 +188,9 @@ namespace inv {
                 d.heal = t["heal"].get_or(d.heal);
                 d.healTime = t["heal_time"].get_or(d.healTime);
                 d.family = t["family"].get_or(std::string());
+                d.bonusFamily = t["bonus_family"].get_or(std::string());
                 d.desc = t["desc"].get_or(std::string());
-                d.statsAt = std::clamp(t["stats_at"].get_or(3) - 1, 0, 4);
+                d.statsAt = std::clamp(t["stats_at"].get_or(1) - 1, 0, 4);
                 d.craftCost = t["craft"].get_or(0);
                 if (sol::optional<sol::table> st = t["stats"]) {
                     for (const auto& kv : *st) {
@@ -221,9 +227,10 @@ namespace inv {
                         r.name = (*t)["name"].get_or(r.name);
                         r.rakshari = (*t)["rakshari"].get_or(std::string());
                         r.scale = (*t)["scale"].get_or(1.f);
+                        r.scale2 = (*t)["scale2"].get_or(1.f + (r.scale - 1.f) * 0.5f);
                         r.color = color((*t)["color"], r.color);
                         r.text = color((*t)["text"], r.color);
-                        r.bonus = (*t)["bonus"].get_or(i >= 5 ? 2 : (i == 4 ? 1 : 0));
+                        r.bonus = (*t)["bonus"].get_or(i - 2 > 0 ? i - 2 : 0);
                     }
                 }
                 m_rarity.push_back(r);
@@ -251,18 +258,45 @@ namespace inv {
                     m_rigStats.push_back(r);
                 }
             }
+
+            // bonus_pools (6.8): which stats a Red / Purple / Blue bonus may be,
+            // per slot. A rig rolls from its own family (a Named Rig from its
+            // bonus_family).
+            for (auto& p : m_pools) p.clear();
+            if (sol::optional<sol::table> bp = lua["bonus_pools"]) {
+                const char* names[5] = { "plating", "deflector", "core", "primary", "heavy" };
+                for (int i = 0; i < 5; ++i) {
+                    sol::optional<sol::table> l = (*bp)[names[i]];
+                    if (!l) continue;
+                    for (size_t j = 1; j <= l->size(); ++j) {
+                        const int s = statFromKey((*l)[j].get_or(std::string()));
+                        if (s >= 0) m_pools[i].push_back(static_cast<std::uint8_t>(s));
+                        else std::cerr << "[Inventory] bonus_pools." << names[i] << ": unknown stat\n";
+                    }
+                }
+            }
             m_loaded = true;
             return true;
         }
 
         const std::vector<RigStat>& rigStats() const { return m_rigStats; }
 
+        /// The tier factors of an item relative to its `statsAt` (6.8). An empty
+        /// slot's stock default is Grey: 1, 1.
+        TierK tierK(int tier, const ItemDef* d) const {
+            if (!d) return {};
+            const Rarity& a = rarity(d->statsAt);
+            const Rarity& b = rarity(tier);
+            return { b.scale / std::max(0.01f, a.scale), b.scale2 / std::max(0.01f, a.scale2) };
+        }
+
         /**
          * @brief A new item of `def` at `tier`, its stats rolled.
          *  - the item's own stats, each in its range, scaled from `statsAt` to `tier`;
          *  - a rig family: 2 stats from that family at the tier's range;
-         *  - Red / Purple: `bonus` extra stats from the whole rig pool (shield
-         *    stats only on Deflectors and Ward Tuners), never one it already has.
+         *  - Blue / Red / Purple: `bonus` extra stats (1 / 2 / 3) from the
+         *    item's slot pool (bonus_pools) or a rig's own family, never one it
+         *    already has (6.8).
          */
         template <class RNG> Item make(int defId, int tier, RNG& rng, int count = 1) const;
 
@@ -291,7 +325,14 @@ namespace inv {
         std::unordered_map<std::string, int> m_byKey;
         std::vector<Rarity> m_rarity;
         std::vector<RigStat> m_rigStats;
+        std::array<std::vector<std::uint8_t>, 5> m_pools;   ///< plating, deflector, core, primary, heavy
         bool m_loaded = false;
+    public:
+        const std::vector<std::uint8_t>& pool(Slot s) const {
+            static const std::vector<std::uint8_t> none;
+            const int i = static_cast<int>(s);
+            return i >= 0 && i < 5 ? m_pools[i] : none;
+        }
     };
 
     // ========================================================================
@@ -319,7 +360,6 @@ namespace inv {
         it.count = std::max(1, std::min(count, d->maxStack));
         if (d->slot == Slot::Consumable) return it;
         std::uniform_real_distribution<float> U(0.f, 1.f);
-        const float sNow = rarity(it.tier).scale, sAt = rarity(d->statsAt).scale;
         auto push = [&](int stat, float lo, float hi, bool bonus) {
             if (it.nRolls >= MAX_ROLLS) return;
             Roll r; r.stat = static_cast<std::uint8_t>(stat); r.bonus = bonus; r.lo = lo; r.hi = hi;
@@ -329,9 +369,13 @@ namespace inv {
             r.value = v;
             it.rolls[it.nRolls++] = r;
         };
+        // The item's own stats: MAIN stats take the full tier scale, the rest
+        // the secondary one; a downside never scales (6.8).
+        const TierK tk = tierK(it.tier, d);
         for (const StatSpec& s : d->stats) {
             const bool lb = statInfo(s.stat).lowerBetter;
-            float lo = scaleTo(s.lo, sAt, sNow, lb), hi = scaleTo(s.hi, sAt, sNow, lb);
+            const float k = isMainStat(s.stat) ? tk.main : tk.sec;
+            float lo = scaleTo(s.lo, 1.f, k, lb), hi = scaleTo(s.hi, 1.f, k, lb);
             if (lo > hi) std::swap(lo, hi);
             push(s.stat, lo, hi, false);
         }
@@ -342,13 +386,21 @@ namespace inv {
             std::shuffle(fam.begin(), fam.end(), rng);
             for (size_t i = 0; i < fam.size() && i < 2; ++i) push(fam[i]->stat, fam[i]->lo[it.tier], fam[i]->hi[it.tier], false);
         }
-        const bool shieldOk = d->slot == Slot::Deflector || d->family == "ward_tuner";
+        // Bonus stats (6.8): only from the item's own slot pool; a rig from its
+        // own family (a Named Rig from its bonus_family). Never one it has.
+        const std::string& bfam = !d->family.empty() ? d->family : d->bonusFamily;
+        const std::vector<std::uint8_t>& slotPool = pool(d->slot);
         for (int b = 0; b < rarity(it.tier).bonus; ++b) {
-            std::vector<const RigStat*> pool;
-            for (const auto& r : m_rigStats)
-                if (!has(r.stat) && (shieldOk || !statInfo(r.stat).shield)) pool.push_back(&r);
-            if (pool.empty()) break;
-            const RigStat* r = pool[std::min(pool.size() - 1, static_cast<size_t>(U(rng) * pool.size()))];
+            std::vector<const RigStat*> cand;
+            for (const auto& r : m_rigStats) {
+                if (has(r.stat)) continue;
+                const bool ok = d->slot == Slot::Rig
+                    ? (!bfam.empty() && r.family == bfam)
+                    : std::find(slotPool.begin(), slotPool.end(), r.stat) != slotPool.end();
+                if (ok) cand.push_back(&r);
+            }
+            if (cand.empty()) break;
+            const RigStat* r = cand[std::min(cand.size() - 1, static_cast<size_t>(U(rng) * cand.size()))];
             push(r->stat, r->lo[it.tier], r->hi[it.tier], true);
         }
         return it;
@@ -384,6 +436,25 @@ namespace inv {
         const Catalogue* cat = nullptr;
 
         std::vector<Item> cargo;
+        int cargoBase = 18;            ///< the hold without Cargo Rack rigs
+
+        /// Cargo Rack rigs (6.7): the hold is base + extra. It grows at once;
+        /// it shrinks only as far as its tail is empty (anything in a slot
+        /// that is going away first moves into a free ordinary slot).
+        void setCargoExtra(int extra) {
+            const int want = std::clamp(cargoBase + std::max(0, extra), 1, 40);
+            const int have = static_cast<int>(cargo.size());
+            if (want == have) return;
+            if (want > have) { cargo.resize(want); return; }
+            for (int i = have - 1; i >= want; --i) {
+                if (cargo[i].empty()) continue;
+                for (int k = 0; k < want; ++k)
+                    if (cargo[k].empty()) { cargo[k] = cargo[i]; cargo[i] = Item{}; break; }
+            }
+            int n = have;
+            while (n > want && cargo[n - 1].empty()) --n;
+            cargo.resize(n);
+        }
         std::vector<Item> belt;
         std::array<Item, FIT_COUNT> fit{};
         int activePrimary = 0;   ///< 0 = A, 1 = B
@@ -398,6 +469,7 @@ namespace inv {
             const int nc = cfg ? std::clamp((*cfg)["cargo_slots"].get_or(18), 1, 40) : 18;
             const int nb = cfg ? std::clamp((*cfg)["belt_slots"].get_or(8), 1, 8) : 8;
             cargo.assign(nc, Item{});
+            cargoBase = nc;
             belt.assign(nb, Item{});
             fit.fill(Item{});
             activePrimary = 0;

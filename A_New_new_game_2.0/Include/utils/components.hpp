@@ -77,6 +77,18 @@ struct TransformComponent {
  * nothing, so a ship with no gear -- and every ShadowWorld ship -- flies as
  * before.
  */
+/// Named Rig and faction gear effects (6.7): bits of PlayerComponent::fx.
+namespace fx {
+    enum : std::uint32_t {
+        TALLY = 1u << 0, ECHO = 1u << 1, VENT_CHOIR = 1u << 2, STATIC_HOARD = 1u << 3,
+        RIFT_SIPHON = 1u << 4, AFTERIMAGE = 1u << 5, DRIFT_GYRO = 1u << 6, GRAVE_MAGNET = 1u << 7,
+        LAST_BREATH = 1u << 8, HOLLOW_HEART = 1u << 9, TROPHY = 1u << 10, GLAND = 1u << 11,
+        BLOODRAGE = 1u << 12, GRUDGE = 1u << 13, RAM_DRIVE = 1u << 14, BLOOD_DIVE = 1u << 15,
+        FUSION_CHOKE = 1u << 16, WHISPER = 1u << 17, KENNEL = 1u << 18,
+        CORRUPTS = 1u << 19,   ///< a Void item is fitted: the pilot corrupts (6.8b)
+    };
+}
+
 struct GearMods {
     float hullMul = 1.f, resist = 0.f;                     // max hull x, resistance 0..1 (combined with class)
     float energyFlat = 0.f, energyMul = 1.f, regenMul = 1.f;
@@ -92,6 +104,11 @@ struct GearMods {
     int   shieldKind = 0;
     float shieldCap = 0.f, shieldRegen = 0.f, shieldDelay = 3.f, shieldBreak = 6.f, shieldOverflow = 0.5f;
     float bulwarkPerCube = 2.f;   // Scrap Bulwark: shield per scrap cube
+    float thorns = 0.f;           // Spiked Ram: share of melee damage taken sent back (6.7)
+    // 6.8 slot-pool stats
+    float rangeMul = 1.f;         // Primary reach (round life / fixed ranges)
+    float heatCutMul = 1.f;       // weapon heat, every gun
+    float cooldownMul = 1.f;      // Heavy cooldown
 };
 
 struct PlayerComponent {
@@ -267,6 +284,19 @@ struct PlayerComponent {
     std::uint8_t loadBand = 0;
     std::uint8_t primaryLoadout = 0;   // 0 = A, 1 = B
     float swapTimer = 0.f;             // Primary swap in progress: LMB holds fire
+    // The weapons actually flying: catalogue def ids, written by
+    // InventorySystem every pass (ids, not strings: every entity carries a
+    // PlayerComponent). -1 or a stock gun = WeaponSystem's own plasma / Rift;
+    // anything else is ArmsSystem's (6.5). Scale = rarity on its damage.
+    std::int16_t primaryDef = -1, heavyDef = -1;
+    bool  primaryStock = true, heavyStock = true;
+    float primaryScale = 1.f, heavyScale = 1.f;
+    // 6.8: the tier's SECONDARY scale (fire rate, speed, range; charge and
+    // cooldown shorter), and where the cursor is (barrels converge on it).
+    float primaryScale2 = 1.f, heavyScale2 = 1.f;
+    sf::Vector2f aimWorld{ 0.f, 0.f };
+    bool  aimValid = false;
+    bool  aimEdge = false;     ///< cursor at the screen's rim: aiming past the screen, converge far
     // Belt consumables
     float regenBoostTimer = 0.f;       // fusion cell: energy regen x regenBoost
     float regenBoost = 1.f;
@@ -287,6 +317,22 @@ struct PlayerComponent {
     float scrapGainCarry = 0.f;      // fractional scrap from Salvager rigs
     bool  gearInit = false;          // first gear pass done (shield starts full)
     int   shieldDefKey = -1;         // the deflector the shield belongs to
+
+    // ---- Named Rigs and faction gear (6.7) ----
+    // `fx` = which effects are fitted (fx:: bits, InventorySystem every pass).
+    // The fx* multipliers are GearFxSystem's live answer to them, read where
+    // each number is used (1 = no effect).
+    std::uint32_t fx = 0;
+    float fxDmgMul = 1.f, fxTakenMul = 1.f, fxFireRateMul = 1.f, fxThrustMul = 1.f;
+    float fxHeatMul = 1.f, fxPoiseMul = 1.f, fxRegenMul = 1.f, fxScrapMul = 1.f;
+    float hoard = 0.f;               // Static Hoard: energy banked past full
+    bool  lastBreathUsed = false;    // Last Breath Relay: once per sector (a new ship each sector)
+    float rage = 0.f;                // Bloodrage Inhibitor, 0..100
+    float grudgeHeld = 0.f;          // Grudge Engine: damage held right now (HUD)
+    bool  choked = false;            // Fusion Core under 20 % until 50 %
+    bool  ramming = false;           // Ganked Ram-Drive charge in progress
+    float corruption = 0.f;          // 6.8b Void corruption: share of max hull lost (0..0.6); only a Disruptor clears it
+    float lastBreathT = 0.f;         // 6.8b Last Breath: infinite energy, no heat while > 0
 };
 
 // ============================================================================
@@ -402,6 +448,9 @@ struct BulletComponent {
     uint8_t scrap = 0;
     float   life0 = 0.f;                // the lifetime it was fired with
     float   age = 0.f;
+    // A looted Primary's round (ArmsSystem, 6.5): stays bright and fades only
+    // over the last 40 % of its own lifetime (plasma fades over all of it).
+    bool    armsRound = false;
 };
 
 // ============================================================================
@@ -741,6 +790,23 @@ struct HealthComponent {
     bool  holdDeath = false;
     /// Never culled by distance (the arena wall: the camera holds it all).
     bool  noCull = false;
+
+    // ---- Player weapon statuses (ArmsSystem, 6.5) ----
+    /// Ember Thrower burn: stacks (to burn_stacks), each `burnDps`; refreshed
+    /// by every flame tick, runs out after `burnT`.
+    float burnT = 0.f, burnDps = 0.f, burnBuild = 0.f;   // build: exposure toward the next stack
+    std::uint8_t burnStacks = 0;
+    /// Void Needler: needles stuck in this hull right now (each bursts after
+    /// burst_delay; tear_count of them at once open a Void tear).
+    std::uint8_t needles = 0;
+    /// Barb Thrower (6.6): barbs in this hull. Each makes melee (ram, shoulder
+    /// bash) hit harder by `barbBonus`; that hit rips them all out for
+    /// `barbRip` each (DamageSystem).
+    std::uint8_t barbs = 0;
+    float barbBonus = 0.f, barbRip = 0.f;
+    /// Trophy Rig (6.7): seconds since a parry or kinetic hit from the player.
+    /// A kill inside it is a trophy kill.
+    float trophyMark = 0.f;
 };
 
 // ============================================================================
@@ -1099,7 +1165,9 @@ struct EnemyComponent {
 
     /// Call at every site where the PLAYER damages this unit. Harmless on an
     /// awake one, so call sites never need to check.
-    void provoke() { playerHitTimer = 5.f; attackedByPlayer = true; if (dormant) provoked = true; }
+    void provoke() { if (dummy) return; playerHitTimer = 5.f; attackedByPlayer = true; if (dormant) provoked = true; }
+    /// Dev target dummy (TargetDummies, 6.8b): never provoked, never HUNT.
+    bool dummy = false;
     /// Set by provoke(): the player hurt this unit, by ANY means (plasma, a
     /// rift bolt, a thrown rock, a blast). AISystem's social pass turns it
     /// into COMBAT next frame -- whoever is shot knows he is in a fight.

@@ -101,7 +101,7 @@ namespace ship {
 
         // ---- Shoulder bash (the dodge as a weapon) ----
         float shoulderBash = 0.f;       ///< 1 = on
-        float shoulderDamage = 20.f;
+        float shoulderDamage = 40.f;   // 6.8b (was 20)
         float shoulderKnock = 750.f;    ///< px/s given to the enemy
         float shoulderStun = 0.9f;      ///< seconds the enemy cannot move after the tumble starts
         float shoulderCounter = 1.75f;  ///< damage multiplier when it breaks a charge
@@ -110,7 +110,7 @@ namespace ship {
         float ramming = 0.f;            ///< 1 = on
         float ramMinSpeed = 12.f;       ///< m/s of closing speed
         float ramDamagePerSpeed = 3.f;  ///< damage dealt per m/s above ramMinSpeed
-        float ramBaseDamage = 15.f;
+        float ramBaseDamage = 25.f;    // 6.8b (was 15)
         float ramMediumTaken = 0.35f;   ///< share of a medium asteroid's damage still taken
     };
 

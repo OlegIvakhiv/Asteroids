@@ -566,6 +566,11 @@ end
 
 enemy_archetypes = {}
 
+-- Salvage-pass trim (23 Nov): bone-white trophy caps and rust patches/specks,
+-- through the plates' tint channel. GOLD is defined above the Bloodseeker.
+local BONE = { r = 232, g = 220, b = 196 }
+local RUST = { r = 150, g = 78, b = 38 }
+
 -- ----------------------------------------------------------------------------
 -- WARDOG -- attrition tax, swarm unit
 --
@@ -586,9 +591,10 @@ enemy_archetypes.WARDOG = derive {
     faction = "RAKSHARI",
 
     hull = {
-        {  0, -18 }, {  4, -10 }, {  2,  -5 }, {  9,   8 }, { 12,  18 },
-        {  0,  12 },
-        { -12, 18 }, { -9,   8 }, { -2,  -5 }, { -4, -10 },
+        { 0, -18 }, { 4, -10 }, { 2, -5 }, { 5.14, 0.83 },
+        { 9.81, 0.02 }, { 6.56, 3.47 }, { 9, 8 }, { 12, 18 },
+        { 0, 12 }, { -12, 18 }, { -9, 8 }, { -6.56, 3.47 },
+        { -9.81, 0.02 }, { -5.14, 0.83 }, { -2, -5 }, { -4, -10 },
     },
 
     -- Plate COUNT is the tier read: fodder gets one strip, the Barge gets
@@ -598,8 +604,16 @@ enemy_archetypes.WARDOG = derive {
     -- `shade` multiplies the LIVE hull fill, so panels flash and ramp with it
     -- instead of sitting inert through hit flash and frenzy.
     plates = {
-        { points = { { 0, -14 }, { 1.9, -4.3 }, { 0, 5 }, { -1.9, -4.3 } },
-          shade = 1.45, mirror = false, accent = true },     -- one welded strip
+        { points = { { 0, -14 }, { 1.9, -4.3 }, { 0, 5 }, { -1.9, -4.3 } }, shade = 1.45, mirror = false, accent = true },   -- original
+        { points = { { 5, 5 }, { 9, 9.5 }, { 10.5, 15.5 }, { 6.2, 11.5 } }, shade = 1.25 },   -- fin weld plate
+        { points = { { 7.2, 8 }, { 7.8, 8.6 }, { 7.2, 9.2 }, { 6.6, 8.6 } }, shade = 1.7 },   -- rivet
+        { points = { { 8.7, 12.4 }, { 9.3, 13 }, { 8.7, 13.6 }, { 8.1, 13 } }, shade = 1.7 },   -- rivet
+        { points = { { 2.2, -3.2 }, { 3.6, -0.6 }, { 2.6, 1.6 }, { 1.4, -0.8 } }, shade = 0.85, tint = RUST, tint_mix = 0.5 },   -- rust
+        { points = { { 3, 9 }, { 5.5, 10.5 }, { 4.5, 12.5 }, { 2, 11.5 } }, shade = 0.8, tint = RUST, tint_mix = 0.55 },   -- rust
+        { points = { { 1, -11.55 }, { 1.55, -11 }, { 1, -10.45 }, { 0.45, -11 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
+        { points = { { 5.5, 6.05 }, { 5.95, 6.5 }, { 5.5, 6.95 }, { 5.05, 6.5 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
+    },
+    scars = {
     },
     turrets = {},
 
@@ -607,6 +621,8 @@ enemy_archetypes.WARDOG = derive {
                                    -- size playtest: still the smallest hull in
                                    -- the roster, now plainly a ship rather
                                    -- than a speck next to the player.
+    hitbox_scale         = 0.92,   -- salvage pass: the welded spikes widened the
+                                   -- convex hull 19%; this keeps the hitbox area
     density              = 1.54,   -- WAS 2.6. Area grew 1.69x with the scale;
                                    -- density drops by the same factor so the
                                    -- mass, and with it every handling number,
@@ -654,16 +670,31 @@ enemy_archetypes.RAIDER = derive {
     faction = "RAKSHARI",
 
     hull = {
-        {  0, -10 }, {  8, -25 }, { 12, -10 }, { 25,   5 }, { 25,  15 },
-        { 15,  10 }, {  0,  20 },
-        { -15, 10 }, { -25, 15 }, { -25,  5 }, { -12, -10 }, { -8, -25 },
+        { 0, -10 }, { 8, -25 }, { 9.61, -18.95 }, { 13.86, -18.53 },
+        { 10.39, -16.05 }, { 12, -10 }, { 15.57, -5.88 }, { 19.57, -7.37 },
+        { 17.53, -3.62 }, { 20.38, -0.33 }, { 24.38, -1.82 }, { 22.34, 1.93 },
+        { 25, 5 }, { 25, 15 }, { 15, 10 }, { 0, 20 },
+        { -15, 10 }, { -25, 15 }, { -25, 5 }, { -22.34, 1.93 },
+        { -24.38, -1.82 }, { -20.38, -0.33 }, { -17.53, -3.62 }, { -19.57, -7.37 },
+        { -15.57, -5.88 }, { -12, -10 }, { -10.39, -16.05 }, { -13.86, -18.53 },
+        { -9.61, -18.95 }, { -8, -25 },
     },
 
     plates = {
-        { points = { { 0, -6 }, { 6, -18 }, { 9, -8 }, { 0, 12 } },
-          shade = 1.40, accent = true },                     -- prow cheek
-        { points = { { 14, -2 }, { 22, 6 }, { 20, 12 }, { 12, 8 } },
-          shade = 0.55 },                                    -- wing patch
+        { points = { { 0, -6 }, { 6, -18 }, { 9, -8 }, { 0, 12 } }, shade = 1.4, accent = true },   -- original
+        { points = { { 14, -2 }, { 22, 6 }, { 20, 12 }, { 12, 8 } }, shade = 0.55 },   -- original
+        { points = { { 13, -7.5 }, { 23.5, 4 }, { 22, 6.5 }, { 12, -3.5 } }, shade = 1.3 },   -- wing weld band
+        { points = { { 15, -5.3 }, { 15.7, -4.6 }, { 15, -3.9 }, { 14.3, -4.6 } }, shade = 1.7 },   -- rivet
+        { points = { { 18.2, -1.7 }, { 18.9, -1 }, { 18.2, -0.3 }, { 17.5, -1 } }, shade = 1.7 },   -- rivet
+        { points = { { 21.4, 1.9 }, { 22.1, 2.6 }, { 21.4, 3.3 }, { 20.7, 2.6 } }, shade = 1.7 },   -- rivet
+        { points = { { 16.74, 7.81 }, { 20.14, 9.09 }, { 19.29, 11.3 }, { 16.32, 10.28 } }, shade = 0.85, tint = RUST, tint_mix = 0.5 },   -- rust
+        { points = { { 3.5, -4 }, { 5.5, -2 }, { 4.6, 1 }, { 3, 0 } }, shade = 0.9, tint = RUST, tint_mix = 0.45 },   -- rust
+        { points = { { 1.5, 13 }, { 4.5, 14.6 }, { 2.6, 16.6 }, { 0.8, 15.5 } }, shade = 0.8, tint = RUST, tint_mix = 0.55 },   -- rust
+        { points = { { 8.6, -20.47 }, { 9.07, -20 }, { 8.6, -19.53 }, { 8.13, -20 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
+        { points = { { 23, 11.95 }, { 23.55, 12.5 }, { 23, 13.05 }, { 22.45, 12.5 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
+        { points = { { 10, 8.55 }, { 10.45, 9 }, { 10, 9.45 }, { 9.55, 9 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
+    },
+    scars = {
     },
     turrets = {},
 
@@ -671,6 +702,8 @@ enemy_archetypes.RAIDER = derive {
     -- falls by the area ratio (1.69x) so the MASS -- and with it acceleration,
     -- knockback and every tuned handling number -- is exactly what it was.
     scale        = 1.30,
+    hitbox_scale = 0.96,   -- salvage pass: the welded spikes widened the
+                           -- convex hull 8%; this keeps the hitbox area
     density      = 2.37,
 
     -- ===== PACK =====
@@ -723,20 +756,19 @@ enemy_archetypes.BARGE = derive {
     faction = "RAKSHARI",
 
     hull = {
-        {   0, -78 },                                   -- bow
-        {   9, -66 }, {  13, -46 },                     -- forward hull taper
-        {  26, -34 }, {  24, -16 },                     -- forward gun deck shoulder
-        {  34,  -8 }, {  33,  16 },                     -- sponson bulge (starboard)
-        {  22,  22 },                                   -- waist
-        {  27,  40 }, {  20,  52 },                     -- aft sponson
-        {  24,  68 }, {  10,  62 }, {   8,  76 },       -- engine block + nozzle
-        {   0,  66 },                                   -- centre exhaust notch
-        {  -8,  76 }, { -10,  62 }, { -24,  68 },       -- engine block (port)
-        { -20,  52 }, { -27,  40 },
-        { -22,  22 },
-        { -33,  16 }, { -34,  -8 },
-        { -24, -16 }, { -26, -34 },
-        { -13, -46 }, {  -9, -66 },
+        { 0, -92 }, { 12, -70 }, { 8, -66 }, { 13, -46 },
+        { 18.03, -41.36 }, { 22.89, -43.67 }, { 20.97, -38.64 }, { 26, -34 },
+        { 24, -16 }, { 34, -8 }, { 33.8, -3.28 }, { 39.22, -1.05 },
+        { 33.64, 0.72 }, { 33.36, 7.28 }, { 38.78, 9.51 }, { 33.2, 11.28 },
+        { 33, 16 }, { 22, 22 }, { 24.21, 29.97 }, { 29.57, 30.56 },
+        { 25.29, 33.83 }, { 27, 40 }, { 20, 52 }, { 24, 68 },
+        { 10, 62 }, { 8, 76 }, { 0, 66 }, { -8, 76 },
+        { -10, 62 }, { -24, 68 }, { -20, 52 }, { -27, 40 },
+        { -25.29, 33.83 }, { -29.57, 30.56 }, { -24.21, 29.97 }, { -22, 22 },
+        { -33, 16 }, { -33.2, 11.28 }, { -38.78, 9.51 }, { -33.36, 7.28 },
+        { -33.64, 0.72 }, { -39.22, -1.05 }, { -33.8, -3.28 }, { -34, -8 },
+        { -24, -16 }, { -26, -34 }, { -20.97, -38.64 }, { -22.89, -43.67 },
+        { -18.03, -41.36 }, { -13, -46 }, { -8, -66 }, { -12, -70 },
     },
 
     -- One mount, slightly forward of amidships, so the sweep covers both
@@ -745,22 +777,40 @@ enemy_archetypes.BARGE = derive {
     -- Layered belts rather than one slab: a heavy is armoured in BANDS, and
     -- the count is what sells it as the anchor of the roster.
     plates = {
-        { points = { { -7, -58 }, { 7, -58 }, { 10, -10 }, { 9, 30 }, { 5, 56 }, { -5, 56 }, { -9, 30 }, { -10, -10 } },
-          shade = 1.30, mirror = false, accent = true },     -- dorsal spine, full width
-        { points = { { 12, -44 }, { 22, -31 }, { 21, -14 }, { 12, -16 } },
-          shade = 0.55 },                                    -- forward belt
-        { points = { { 13, -6 }, { 29, -4 }, { 28, 14 }, { 13, 12 } },
-          shade = 1.22, accent = true },                     -- mid flank band
-        { points = { { 11, 24 }, { 22.6, 25.7 }, { 20, 48 }, { 10, 44 } },
-          shade = 0.55 },                                    -- aft skirt
-        { points = { { 0, -72 }, { 7, -62 }, { 0, -48 }, { -7, -62 } },
-          shade = 1.60, mirror = false, accent = true },     -- prow wedge
+        { points = { { -7, -58 }, { 7, -58 }, { 10, -10 }, { 9, 30 }, { 5, 56 }, { -5, 56 }, { -9, 30 }, { -10, -10 } }, shade = 1.3, mirror = false, accent = true },   -- original
+        { points = { { 12, -44 }, { 22, -31 }, { 21, -14 }, { 12, -16 } }, shade = 0.55 },   -- original
+        { points = { { 13, -6 }, { 29, -4 }, { 28, 14 }, { 13, 12 } }, shade = 1.22, accent = true },   -- original
+        { points = { { 11, 24 }, { 22.6, 25.7 }, { 20, 48 }, { 10, 44 } }, shade = 0.55 },   -- original
+        { points = { { 0, -72 }, { 7, -62 }, { 0, -48 }, { -7, -62 } }, shade = 1.6, mirror = false, accent = true },   -- original
+        { points = { { 0, -88 }, { 9.5, -71 }, { 6, -68 }, { 0, -75 }, { -6, -68 }, { -9.5, -71 } }, shade = 0.5, mirror = false },   -- ram wedge
+        { points = { { 29.5, -6 }, { 32.8, -6 }, { 32, 14.5 }, { 29, 13.8 } }, shade = 0.55 },   -- bulwark slab
+        { points = { { 31, -3.9 }, { 31.9, -3 }, { 31, -2.1 }, { 30.1, -3 } }, shade = 1.7 },   -- rivet
+        { points = { { 31, 1.1 }, { 31.9, 2 }, { 31, 2.9 }, { 30.1, 2 } }, shade = 1.7 },   -- rivet
+        { points = { { 31, 6.1 }, { 31.9, 7 }, { 31, 7.9 }, { 30.1, 7 } }, shade = 1.7 },   -- rivet
+        { points = { { 31, 11.1 }, { 31.9, 12 }, { 31, 12.9 }, { 30.1, 12 } }, shade = 1.7 },   -- rivet
+        { points = { { 15.5, -4.4 }, { 16.4, -3.5 }, { 15.5, -2.6 }, { 14.6, -3.5 } }, shade = 1.7 },   -- rivet
+        { points = { { 15.5, 9.1 }, { 16.4, 10 }, { 15.5, 10.9 }, { 14.6, 10 } }, shade = 1.7 },   -- rivet
+        { points = { { 26.5, -2.9 }, { 27.4, -2 }, { 26.5, -1.1 }, { 25.6, -2 } }, shade = 1.7 },   -- rivet
+        { points = { { 26, 11.1 }, { 26.9, 12 }, { 26, 12.9 }, { 25.1, 12 } }, shade = 1.7 },   -- rivet
+        { points = { { 13, -40 }, { 18, -37 }, { 17, -31 }, { 13.5, -33 } }, shade = 0.85, tint = RUST, tint_mix = 0.5 },   -- rust
+        { points = { { 12, 30 }, { 17, 31 }, { 16.5, 37 }, { 12, 36 } }, shade = 0.8, tint = RUST, tint_mix = 0.55 },   -- rust
+        { points = { { 14, 54 }, { 19, 56 }, { 18, 62 }, { 13.5, 60 } }, shade = 0.85, tint = RUST, tint_mix = 0.5 },   -- rust
+        { points = { { 23, -24.7 }, { 23.7, -24 }, { 23, -23.3 }, { 22.3, -24 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
+        { points = { { 18, 17.3 }, { 18.7, 18 }, { 18, 18.7 }, { 17.3, 18 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
+        { points = { { 4, -66.6 }, { 4.6, -66 }, { 4, -65.4 }, { 3.4, -66 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
+        { points = { { 16, 47.4 }, { 16.6, 48 }, { 16, 48.6 }, { 15.4, 48 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
+    },
+    scars = {
+        { { 2.6, -82 }, { -2.6, -82 } },
     },
     turrets = { { x = 0, y = -14 } },
 
     scale                = 1.15,   -- WAS 0.85, which put him (r 66) level with
                                    -- the Bloodseeker (r 63). Now r ~90: ~40%
                                    -- past the elite, plainly the capital ship.
+    hitbox_scale         = 0.94,   -- salvage pass: the bow ram wedge and the
+                                   -- bulwark spikes widened the convex hull 13%;
+                                   -- this keeps the hitbox area
 
     -- ===== MASS AND TOUGHNESS =====
     density              = 8.74,   -- WAS 16 at scale 0.85. Area grew 1.83x
@@ -958,32 +1008,40 @@ enemy_archetypes.BERSERKER = derive {
     faction = "RAKSHARI",
 
     hull = {
-        {   0, -35 }, {   5, -20 }, {  18, -40 },           -- nose, starboard mandible
-        {  16, -10 }, {  28,   0 }, {  18,  10 },           -- wing
-        {  12,   5 }, {   0,  25 },                         -- engine notch, tail
-        { -12,   5 }, { -18,  10 }, { -28,   0 },           -- port wing
-        { -16, -10 }, { -18, -40 }, {  -5, -20 },           -- port mandible
+        { 0, -40 }, { 5, -20 }, { 18, -40 }, { 17.5, -32.5 },
+        { 21.39, -30.73 }, { 17.3, -29.5 }, { 16.86, -22.9 }, { 20.75, -21.13 },
+        { 16.66, -19.9 }, { 16, -10 }, { 20.85, -5.96 }, { 24.88, -8.46 },
+        { 23.15, -4.04 }, { 28, 0 }, { 18, 10 }, { 12, 5 },
+        { 0, 25 }, { -12, 5 }, { -18, 10 }, { -28, 0 },
+        { -23.15, -4.04 }, { -24.88, -8.46 }, { -20.85, -5.96 }, { -16, -10 },
+        { -16.66, -19.9 }, { -20.75, -21.13 }, { -16.86, -22.9 }, { -17.3, -29.5 },
+        { -21.39, -30.73 }, { -17.5, -32.5 }, { -18, -40 }, { -5, -20 },
     },
 
     plates = {
-        { points = { { 0, -30 }, { 3, -18 }, { 7.1, -22.4 }, { 10, -12 } },
-          shade = 1.50, accent = true },                     -- mandible root
-        { points = { { 0, -10 }, { 12, -2 }, { 7.7, 11.3 }, { 0, 20 } },
-          shade = 0.55 },                                    -- body patch
-        { points = { { 0, -18 }, { 3, -8 }, { 0, 14 }, { -3, -8 } },
-          shade = 1.28, mirror = false },                    -- keel strip
+        { points = { { 0, -30 }, { 3, -18 }, { 7.1, -22.4 }, { 10, -12 } }, shade = 1.5, accent = true },   -- original
+        { points = { { 0, -10 }, { 12, -2 }, { 7.7, 11.3 }, { 0, 20 } }, shade = 0.55 },   -- original
+        { points = { { 0, -18 }, { 3, -8 }, { 0, 14 }, { -3, -8 } }, shade = 1.28, mirror = false },   -- original
+        { points = { { 0, -38 }, { 1.6, -30 }, { 0, -24 }, { -1.6, -30 } }, shade = 1.65, mirror = false, accent = true },   -- ram plate
+        { points = { { 17.5, -7.5 }, { 25.5, -0.5 }, { 21, 3 }, { 16, -2.5 } }, shade = 1.3 },   -- shoulder weld plate
+        { points = { { 19, -5.7 }, { 19.7, -5 }, { 19, -4.3 }, { 18.3, -5 } }, shade = 1.7 },   -- rivet
+        { points = { { 22.4, -2.3 }, { 23.1, -1.6 }, { 22.4, -0.9 }, { 21.7, -1.6 } }, shade = 1.7 },   -- rivet
+        { points = { { 4.5, 2 }, { 8.5, 4 }, { 7, 8 }, { 4, 6.5 } }, shade = 0.85, tint = RUST, tint_mix = 0.5 },   -- rust
+        { points = { { 13, -30 }, { 15.5, -27 }, { 14.5, -23 }, { 12.6, -25 } }, shade = 0.9, tint = RUST, tint_mix = 0.45 },   -- rust
+        { points = { { 10.5, -4.55 }, { 11.05, -4 }, { 10.5, -3.45 }, { 9.95, -4 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
+        { points = { { 2.2, 15.55 }, { 2.65, 16 }, { 2.2, 16.45 }, { 1.75, 16 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
     },
     turrets = {},
 
     -- Scars. Polylines in hull space, every point verified inside the
     -- silhouette with >=1.2px clearance. Badge of status per the roster.
     scars = {
-        { {   9, -8 }, {  15, -3 }, {  22, 1 } },           -- long gouge, starboard wing
-        { {  -5, -13 }, { -10, -6 } },                      -- claw rake, three lines
-        { {  -3,  -9 }, {  -8, -2 } },
-        { {  -1,  -5 }, {  -6,  2 } },
-        { { 0.3, -26 }, { -0.8, -22.5 }, { 0.6, -19 } },    -- cracked nose
-        { { -15, -3 }, { -22, 1.5 } },                      -- port wing slash
+        { { 9, -8 }, { 15, -3 }, { 22, 1 } },
+        { { -5, -13 }, { -10, -6 } },
+        { { -3, -9 }, { -8, -2 } },
+        { { -1, -5 }, { -6, 2 } },
+        { { 0.3, -26 }, { -0.8, -22.5 }, { 0.6, -19 } },
+        { { -15, -3 }, { -22, 1.5 } },
     },
     scar_width = 1.6,
 
@@ -1167,22 +1225,30 @@ enemy_archetypes.MANIAC = derive {
     faction = "RAKSHARI",
 
     hull = {
-        {   0, -22 }, {   3,  -8 },                      -- central drill spire
-        {  12, -28 }, {  16, -12 }, {   8,  -2 },         -- right jaw + cavity
-        {  26,   8 }, {  20,  22 }, {  10,  15 },         -- right outward flank
-        {   0,  24 },                                     -- rear centre
-        { -10,  15 }, { -20,  22 }, { -26,   8 },         -- left outward flank
-        {  -8,  -2 }, { -16, -12 }, { -12, -28 },         -- left jaw + cavity
-        {  -3,  -8 },
+        { 0, -22 }, { 3, -8 }, { 12, -28 }, { 13.64, -21.46 },
+        { 17.88, -20.97 }, { 14.36, -18.54 }, { 16, -12 }, { 8, -2 },
+        { 26, 8 }, { 23.59, 13.62 }, { 27.14, 16.77 }, { 22.41, 16.38 },
+        { 20, 22 }, { 10, 15 }, { 0, 24 }, { -10, 15 },
+        { -20, 22 }, { -22.41, 16.38 }, { -27.14, 16.77 }, { -23.59, 13.62 },
+        { -26, 8 }, { -8, -2 }, { -16, -12 }, { -14.36, -18.54 },
+        { -17.88, -20.97 }, { -13.64, -21.46 }, { -12, -28 }, { -3, -8 },
     },
 
     plates = {
-        { points = { { 1.9, -10.9 }, { 12, -24 }, { 13, -12 }, { 6, -4 } },
-          shade = 1.45, accent = true },                     -- open-front prong
-        { points = { { 10, 2 }, { 22, 10 }, { 16, 18 }, { 8, 12 } },
-          shade = 0.55 },                                    -- outrigger patch
-        { points = { { 0, -6 }, { 3, 2 }, { 0, 18 }, { -3, 2 } },
-          shade = 1.28, mirror = false },                    -- keel strip
+        { points = { { 1.9, -10.9 }, { 12, -24 }, { 13, -12 }, { 6, -4 } }, shade = 1.45, accent = true },   -- original
+        { points = { { 10, 2 }, { 22, 10 }, { 16, 18 }, { 8, 12 } }, shade = 0.55 },   -- original
+        { points = { { 0, -6 }, { 3, 2 }, { 0, 18 }, { -3, 2 } }, shade = 1.28, mirror = false },   -- original
+        { points = { { 0, -20 }, { 1.6, -13 }, { 0, -10 }, { -1.6, -13 } }, shade = 1.6, mirror = false, accent = true },   -- spire cap
+        { points = { { 12, 4 }, { 21, 9.5 }, { 19.5, 12.5 }, { 11, 8 } }, shade = 1.3 },   -- outrigger weld plate
+        { points = { { 14, 5.5 }, { 14.7, 6.2 }, { 14, 6.9 }, { 13.3, 6.2 } }, shade = 1.7 },   -- rivet
+        { points = { { 18.5, 8.7 }, { 19.2, 9.4 }, { 18.5, 10.1 }, { 17.8, 9.4 } }, shade = 1.7 },   -- rivet
+        { points = { { 9.57, -21.71 }, { 11.87, -18.95 }, { 10.95, -15.27 }, { 9.11, -17.11 } }, shade = 0.85, tint = RUST, tint_mix = 0.5 },   -- rust
+        { points = { { 14.36, 15.05 }, { 17.48, 16.61 }, { 16.7, 18.95 }, { 13.97, 17.39 } }, shade = 0.8, tint = RUST, tint_mix = 0.55 },   -- rust
+        { points = { { 2.53, 19.24 }, { 3.73, 19.84 }, { 3.13, 20.84 }, { 2.13, 20.44 } }, shade = 0.85, tint = RUST, tint_mix = 0.5 },   -- rust
+        { points = { { 15, -14.22 }, { 15.22, -14 }, { 15, -13.78 }, { 14.78, -14 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
+        { points = { { 23, 9.45 }, { 23.55, 10 }, { 23, 10.55 }, { 22.45, 10 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
+        { points = { { 6, 12.55 }, { 6.45, 13 }, { 6, 13.45 }, { 5.55, 13 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
+        { points = { { 8.5, -0.45 }, { 8.95, 0 }, { 8.5, 0.45 }, { 8.05, 0 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
     },
     turrets = {},
 
@@ -1190,11 +1256,11 @@ enemy_archetypes.MANIAC = derive {
     -- bolting things on until it stopped being sane" read has to come from the
     -- plating and the engine count -- five weld lines, weighted to starboard.
     scars = {
-        { {  6,  2 }, { 14,  6 }, { 19, 12 } },
-        { {  4, -4 }, {  9,  1 } },
+        { { 6, 2 }, { 14, 6 }, { 19, 12 } },
+        { { 4, -4 }, { 9, 1 } },
         { { -14, 10 }, { -19, 15 } },
-        { { -6,  0 }, { -11,  6 }, { -9, 12 } },
-        { {  1,  6 }, {  3, 12 } },
+        { { -6, 0 }, { -11, 6 }, { -9, 12 } },
+        { { 1, 6 }, { 3, 12 } },
     },
     scar_width = 1.9,
 
@@ -1207,7 +1273,7 @@ enemy_archetypes.MANIAC = derive {
     -- 39.6 -- between the Raider's 29 and the Berserker's 52, and stubbier
     -- than either, so all three read apart at distance.
     scale                = 1.30,
-    hitbox_scale         = 0.88,
+    hitbox_scale         = 0.84,     -- was 0.88; salvage-pass spikes widened the hull 9%
 
     density              = 5.0,
     hp                   = 300.0,  -- Squishier than a Berserker: killing him
@@ -1436,45 +1502,38 @@ enemy_archetypes.BLOODSEEKER = derive {
     faction = "RAKSHARI",
 
     hull = {
-        {   0, -50 },                                     -- nose
-        {  10, -25 },                                     -- maw (neck notch)
-        {  22, -48 },                                     -- mandible tip
-        {  16, -14 },                                     -- horn root
-        {  24, -28 },                                     -- shoulder horn
-        {  20, -10 },                                     -- horn back on the wing
-        {  42,  12 },                                     -- wing tip
-        {  28,  26 }, {  18,  12 },                       -- wing trailing edge, return
-        {  12,  30 },                                     -- engine block side
-        {   0,  24 },                                     -- tail notch
-        { -12,  30 }, { -18,  12 }, { -28,  26 },
-        { -42,  12 }, { -20, -10 }, { -24, -28 },
-        { -16, -14 }, { -22, -48 }, { -10, -25 },
+        { 0, -50 }, { 10, -25 }, { 22, -48 }, { 19.98, -36.56 },
+        { 23.66, -34.38 }, { 19.46, -33.6 }, { 16, -14 }, { 24, -28 },
+        { 20, -10 }, { 25.98, -4.02 }, { 31.28, -7.2 }, { 28.1, -1.9 },
+        { 32.58, 2.58 }, { 37.88, -0.6 }, { 34.7, 4.7 }, { 42, 12 },
+        { 28, 26 }, { 18, 12 }, { 12, 30 }, { 0, 24 },
+        { -12, 30 }, { -18, 12 }, { -28, 26 }, { -42, 12 },
+        { -34.7, 4.7 }, { -37.88, -0.6 }, { -32.58, 2.58 }, { -28.1, -1.9 },
+        { -31.28, -7.2 }, { -25.98, -4.02 }, { -20, -10 }, { -24, -28 },
+        { -16, -14 }, { -19.46, -33.6 }, { -23.66, -34.38 }, { -19.98, -36.56 },
+        { -22, -48 }, { -10, -25 },
     },
 
     -- Every point checked inside the hull at load (EnemyRegistry warns and
     -- skips any that are not). `accent = true` plates get the gold edge.
     plates = {
-        { points = { { 0, -44 }, { 6, -31 }, { 9, -24 }, { 12, -20 }, { 10, -10 }, { 0, 4 } },
-          shade = 0.62, accent = true },                     -- maw spine (the beak)
-        { points = { { 12, -25.5 }, { 20.3, -42.5 }, { 16.6, -19.5 } },
-          shade = 1.35, accent = true },                     -- mandible blades
-        { points = { { 14, -12 }, { 38, 10 }, { 26, 22 }, { 12, 6 } },
-          shade = 0.50, accent = true },                     -- wing armour
-        { points = { { 17.2, -15.0 }, { 22.8, -24.8 }, { 20.0, -12.2 } },
-          shade = 1.40, accent = true },                     -- horn plates
-        { points = { { 7, 12 }, { 14, 20 }, { 11, 27 }, { 6, 24.5 }, { 1, 19 } },
-          shade = 0.55, accent = true },                     -- engine housing
-        { points = { { 0, 7 }, { 7, 16 }, { 0, 21 }, { -7, 16 } },
-          shade = 1.25, mirror = false, accent = true },     -- lower jaw
-        -- Gold spine, the concept's dashed line, as four studs.
-        { points = { { 0, -44 }, { 0.8, -41.5 }, { 0, -39 }, { -0.8, -41.5 } },
-          shade = 1.0, mirror = false, tint = GOLD, tint_mix = 0.85 },
-        { points = { { 0, -37 }, { 0.8, -34.5 }, { 0, -32 }, { -0.8, -34.5 } },
-          shade = 1.0, mirror = false, tint = GOLD, tint_mix = 0.85 },
-        { points = { { 0, -30 }, { 0.8, -27.5 }, { 0, -25 }, { -0.8, -27.5 } },
-          shade = 1.0, mirror = false, tint = GOLD, tint_mix = 0.85 },
-        { points = { { 0, -23 }, { 0.8, -20.5 }, { 0, -18 }, { -0.8, -20.5 } },
-          shade = 1.0, mirror = false, tint = GOLD, tint_mix = 0.85 },
+        { points = { { 0, -44 }, { 6, -31 }, { 9, -24 }, { 12, -20 }, { 10, -10 }, { 0, 4 } }, shade = 0.62, accent = true },   -- original
+        { points = { { 12, -25.5 }, { 20.3, -42.5 }, { 16.6, -19.5 } }, shade = 1.35, accent = true },   -- original
+        { points = { { 14, -12 }, { 38, 10 }, { 26, 22 }, { 12, 6 } }, shade = 0.5, accent = true },   -- original
+        { points = { { 17.2, -15 }, { 22.8, -24.8 }, { 20, -12.2 } }, shade = 1.4, accent = true },   -- original
+        { points = { { 7, 12 }, { 14, 20 }, { 11, 27 }, { 6, 24.5 }, { 1, 19 } }, shade = 0.55, accent = true },   -- original
+        { points = { { 0, 7 }, { 7, 16 }, { 0, 21 }, { -7, 16 } }, shade = 1.25, mirror = false, accent = true },   -- original
+        { points = { { 0, -44 }, { 0.8, -41.5 }, { 0, -39 }, { -0.8, -41.5 } }, shade = 1, mirror = false, tint = GOLD, tint_mix = 0.85 },   -- gold stud
+        { points = { { 0, -37 }, { 0.8, -34.5 }, { 0, -32 }, { -0.8, -34.5 } }, shade = 1, mirror = false, tint = GOLD, tint_mix = 0.85 },   -- gold stud
+        { points = { { 0, -30 }, { 0.8, -27.5 }, { 0, -25 }, { -0.8, -27.5 } }, shade = 1, mirror = false, tint = GOLD, tint_mix = 0.85 },   -- gold stud
+        { points = { { 0, -23 }, { 0.8, -20.5 }, { 0, -18 }, { -0.8, -20.5 } }, shade = 1, mirror = false, tint = GOLD, tint_mix = 0.85 },   -- gold stud
+        { points = { { 25, -3 }, { 28, -1.6 }, { 27, 0.6 } }, shade = 1, tint = BONE, tint_mix = 0.75 },   -- trophy cap
+        { points = { { 31.2, 3.8 }, { 34.2, 5.4 }, { 33.2, 7.4 } }, shade = 1, tint = BONE, tint_mix = 0.75 },   -- trophy cap
+        { points = { { 19, -6.8 }, { 19.8, -6 }, { 19, -5.2 }, { 18.2, -6 } }, shade = 1, tint = GOLD, tint_mix = 0.85 },   -- rivet
+        { points = { { 30, 12.2 }, { 30.8, 13 }, { 30, 13.8 }, { 29.2, 13 } }, shade = 1, tint = GOLD, tint_mix = 0.85 },   -- rivet
+        { points = { { 24, 16.2 }, { 24.8, 17 }, { 24, 17.8 }, { 23.2, 17 } }, shade = 1, tint = GOLD, tint_mix = 0.85 },   -- rivet
+        { points = { { 8, 21 }, { 10.5, 22.5 }, { 9.5, 25 }, { 7.5, 24 } }, shade = 0.9, tint = RUST, tint_mix = 0.4 },   -- rust
+        { points = { { 15, 1.55 }, { 15.45, 2 }, { 15, 2.45 }, { 14.55, 2 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
     },
     turrets = {},
 
@@ -1497,11 +1556,11 @@ enemy_archetypes.BLOODSEEKER = derive {
 
     -- Kill tallies on the starboard wing armour: decorated, not battered.
     scars = {
-        { { 22, -1 }, { 23.5, 3 } },                        -- four strokes...
+        { { 22, -1 }, { 23.5, 3 } },
         { { 24.5, 0.5 }, { 26, 4.5 } },
         { { 27, 2 }, { 28.5, 6 } },
         { { 29.5, 3.5 }, { 31, 7.5 } },
-        { { 21.5, 3.5 }, { 32, 4 } },                       -- ...and the strike
+        { { 21.5, 3.5 }, { 32, 4 } },
     },
     scar_width = 1.4,
 
@@ -1903,44 +1962,67 @@ enemy_archetypes.DREADNOUGHT = derive {
     faction = "RAKSHARI",
 
     hull = {
-        { 0, -59.8 }, { 6, -48.3 }, { 10, -46 }, { 14, -28.75 },
-        { 24, -32.2 }, { 20, -11.5 }, { 35, -5.75 }, { 42, 17.25 },
-        { 50, 23 }, { 38, 21.85 }, { 30, 25.3 }, { 34, 43.7 },
-        { 38, 52.9 }, { 28, 41.4 }, { 18, 34.5 }, { 10, 48.3 },
-        { 0, 41.4 }, { -10, 48.3 }, { -18, 34.5 }, { -28, 41.4 },
-        { -38, 52.9 }, { -34, 43.7 }, { -30, 25.3 }, { -38, 21.85 },
-        { -50, 23 }, { -42, 17.25 }, { -35, -5.75 }, { -20, -11.5 },
-        { -24, -32.2 }, { -14, -28.75 }, { -10, -46 }, { -6, -48.3 },
+        { 0, -59.8 }, { 6, -48.3 }, { 10, -46 }, { 11.6, -39.08 },
+        { 16.38, -38.39 }, { 12.4, -35.67 }, { 14, -28.75 }, { 24, -32.2 },
+        { 22.33, -23.57 }, { 26.91, -20.9 }, { 21.67, -20.13 }, { 20, -11.5 },
+        { 25.87, -9.25 }, { 29.29, -13.29 }, { 29.13, -8 }, { 35, -5.75 },
+        { 36.59, -0.52 }, { 42.36, -0.45 }, { 37.61, 2.82 }, { 39.39, 8.68 },
+        { 45.16, 8.75 }, { 40.41, 12.02 }, { 42, 17.25 }, { 50, 23 },
+        { 38, 21.85 }, { 30, 25.3 }, { 31.63, 32.79 }, { 36.4, 33.54 },
+        { 32.37, 36.21 }, { 34, 43.7 }, { 38, 52.9 }, { 28, 41.4 },
+        { 18, 34.5 }, { 10, 48.3 }, { 0, 41.4 }, { -10, 48.3 },
+        { -18, 34.5 }, { -28, 41.4 }, { -38, 52.9 }, { -34, 43.7 },
+        { -32.37, 36.21 }, { -36.4, 33.54 }, { -31.63, 32.79 }, { -30, 25.3 },
+        { -38, 21.85 }, { -50, 23 }, { -42, 17.25 }, { -40.41, 12.02 },
+        { -45.16, 8.75 }, { -39.39, 8.68 }, { -37.61, 2.82 }, { -42.36, -0.45 },
+        { -36.59, -0.52 }, { -35, -5.75 }, { -29.13, -8 }, { -29.29, -13.29 },
+        { -25.87, -9.25 }, { -20, -11.5 }, { -21.67, -20.13 }, { -26.91, -20.9 },
+        { -22.33, -23.57 }, { -24, -32.2 }, { -14, -28.75 }, { -12.4, -35.67 },
+        { -16.38, -38.39 }, { -11.6, -39.08 }, { -10, -46 }, { -6, -48.3 },
     },
     plates = {
-        { points = { { 0, -58.77 }, { 5.4, -48.41 }, { 0, -42.2 }, { -5.4, -48.41 } },
-          shade = 1.6, mirror = false, accent = true },   -- ram prow
-        { points = { { -6, -41.4 }, { 6, -41.4 }, { 8, -4.6 }, { 7, 27.6 }, { 4, 39.1 }, { -4, 39.1 }, { -7, 27.6 }, { -8, -4.6 } },
-          shade = 0.62, mirror = false },   -- dark spine
-        { points = { { -3, -39.1 }, { 3, -39.1 }, { 4, 34.5 }, { -4, 34.5 } },
-          shade = 1.28, mirror = false },   -- light rib
-        { points = { { 0, -43.7 }, { 8, -36.8 }, { 10, -23 }, { 0, -11.5 } },
-          shade = 1.28 },   -- forward deck
-        { points = { { 15, -23 }, { 22, -25.3 }, { 18, -9.2 }, { 12, -9.2 } },
-          shade = 1.28, mirror = false },   -- shoulder plate starboard
-        { points = { { -15, -23 }, { -22, -25.3 }, { -18, -9.2 }, { -12, -9.2 } },
-          shade = 0.62, mirror = false },   -- shoulder plate port
-        { points = { { 22, -2.3 }, { 35, -2.3 }, { 38, 13.8 }, { 25, 20.7 } },
-          shade = 0.62 },   -- wing plate
-        { points = { { 25.08, 0.97 }, { 28.74, -0.2 }, { 32.74, 16.48 }, { 29.08, 17.64 } },
-          shade = 0.36 },   -- pod tube
-        { points = { { 25.85, 1.87 }, { 27.97, 1.2 }, { 31.97, 15.57 }, { 29.85, 16.25 } },
-          shade = 0.95 },   -- pod bore
-        { points = { { 29.51, -0.44 }, { 33.18, -1.6 }, { 37.18, 15.07 }, { 33.51, 16.23 } },
-          shade = 0.36 },   -- pod tube
-        { points = { { 30.28, 0.47 }, { 32.4, -0.21 }, { 36.4, 14.17 }, { 34.28, 14.84 } },
-          shade = 0.95 },   -- pod bore
+        { points = { { 0, -58.77 }, { 5.4, -48.41 }, { 0, -42.2 }, { -5.4, -48.41 } }, shade = 1.6, mirror = false, accent = true },   -- ram prow
+        { points = { { -6, -41.4 }, { 6, -41.4 }, { 8, -4.6 }, { 7, 27.6 }, { 4, 39.1 }, { -4, 39.1 }, { -7, 27.6 }, { -8, -4.6 } }, shade = 0.62, mirror = false },   -- dark spine
+        { points = { { -3, -39.1 }, { 3, -39.1 }, { 4, 34.5 }, { -4, 34.5 } }, shade = 1.28, mirror = false },   -- light rib
+        { points = { { 0, -43.7 }, { 8, -36.8 }, { 10, -23 }, { 0, -11.5 } }, shade = 1.28 },   -- forward deck
+        { points = { { 15, -23 }, { 22, -25.3 }, { 18, -9.2 }, { 12, -9.2 } }, shade = 1.28 },   -- shoulder plate
+        { points = { { 22, -2.3 }, { 35, -2.3 }, { 38, 13.8 }, { 25, 20.7 } }, shade = 0.62 },   -- wing plate
+        { points = { { 25.08, 0.97 }, { 28.74, -0.2 }, { 32.74, 16.48 }, { 29.08, 17.64 } }, shade = 0.36 },   -- pod tube
+        { points = { { 25.85, 1.87 }, { 27.97, 1.2 }, { 31.97, 15.57 }, { 29.85, 16.25 } }, shade = 0.95 },   -- pod bore
+        { points = { { 29.51, -0.44 }, { 33.18, -1.6 }, { 37.18, 15.07 }, { 33.51, 16.23 } }, shade = 0.36 },   -- pod tube
+        { points = { { 30.28, 0.47 }, { 32.4, -0.21 }, { 36.4, 14.17 }, { 34.28, 14.84 } }, shade = 0.95 },   -- pod bore
+        { points = { { 2, -51.6 }, { 2.6, -51 }, { 2, -50.4 }, { 1.4, -51 } }, shade = 1.7 },   -- rivet
+        { points = { { 2.6, -47.1 }, { 3.2, -46.5 }, { 2.6, -45.9 }, { 2, -46.5 } }, shade = 1.7 },   -- rivet
+        { points = { { 16.2, -21.3 }, { 17, -20.5 }, { 16.2, -19.7 }, { 15.4, -20.5 } }, shade = 1.7 },   -- rivet
+        { points = { { 16.6, -13.3 }, { 17.4, -12.5 }, { 16.6, -11.7 }, { 15.8, -12.5 } }, shade = 1.7 },   -- rivet
+        { points = { { 23.6, 1.8 }, { 24.3, 2.5 }, { 23.6, 3.2 }, { 22.9, 2.5 } }, shade = 1.7 },   -- rivet
+        { points = { { 24.3, 8.8 }, { 25, 9.5 }, { 24.3, 10.2 }, { 23.6, 9.5 } }, shade = 1.7 },   -- rivet
+        { points = { { 25, 15.5 }, { 25.7, 16.2 }, { 25, 16.9 }, { 24.3, 16.2 } }, shade = 1.7 },   -- rivet
+        { points = { { 5.5, -30.7 }, { 6.2, -30 }, { 5.5, -29.3 }, { 4.8, -30 } }, shade = 1.7 },   -- rivet
+        { points = { { 6.2, -20.7 }, { 6.9, -20 }, { 6.2, -19.3 }, { 5.5, -20 } }, shade = 1.7 },   -- rivet
+        { points = { { 29.8, 28.5 }, { 32.6, 40.2 }, { 30.4, 38.6 }, { 28.4, 29.4 } }, shade = 1.25 },   -- aft fin weld plate
+        { points = { { 30.3, 30.8 }, { 31, 31.5 }, { 30.3, 32.2 }, { 29.6, 31.5 } }, shade = 1.7 },   -- rivet
+        { points = { { 31.3, 35.8 }, { 32, 36.5 }, { 31.3, 37.2 }, { 30.6, 36.5 } }, shade = 1.7 },   -- rivet
+        { points = { { 10.99, 37.77 }, { 14.89, 35.97 }, { 15.49, 37.77 }, { 12.19, 40.77 } }, shade = 0.55 },   -- tail weld plate
+        { points = { { 12.3, 38 }, { 12.9, 38.6 }, { 12.3, 39.2 }, { 11.7, 38.6 } }, shade = 1.7 },   -- rivet
+        { points = { { 15.2, 36 }, { 15.8, 36.6 }, { 15.2, 37.2 }, { 14.6, 36.6 } }, shade = 1.7 },   -- rivet
+        { points = { { 36.5, 16.5 }, { 40.5, 18.6 }, { 38.5, 20.6 }, { 35.5, 19 } }, shade = 0.85, tint = RUST, tint_mix = 0.5 },   -- rust
+        { points = { { 8.3, -34 }, { 10.6, -31 }, { 10.2, -26.5 }, { 8, -28.5 } }, shade = 0.9, tint = RUST, tint_mix = 0.45 },   -- rust
+        { points = { { 20, 30 }, { 25, 29 }, { 24.3, 33.6 }, { 19.6, 33.4 } }, shade = 0.8, tint = RUST, tint_mix = 0.55 },   -- rust
+        { points = { { 4.6, -45.2 }, { 6.6, -44.5 }, { 6.3, -41.2 }, { 4.6, -41.8 } }, shade = 0.85, tint = RUST, tint_mix = 0.5 },   -- rust
+        { points = { { 13, -4 }, { 18, -3 }, { 17, 1 }, { 12.5, 0 } }, shade = 0.85, tint = RUST, tint_mix = 0.45 },   -- rust
+        { points = { { 17.5, -27.7 }, { 18.2, -27 }, { 17.5, -26.3 }, { 16.8, -27 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
+        { points = { { 40, 19.9 }, { 40.6, 20.5 }, { 40, 21.1 }, { 39.4, 20.5 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
+        { points = { { 11, 3.4 }, { 11.6, 4 }, { 11, 4.6 }, { 10.4, 4 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
+        { points = { { 2.6, 17.45 }, { 3.15, 18 }, { 2.6, 18.55 }, { 2.05, 18 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
+        { points = { { 27.5, -7.1 }, { 28.1, -6.5 }, { 27.5, -5.9 }, { 26.9, -6.5 } }, shade = 0.75, tint = RUST, tint_mix = 0.65 },   -- rust speck
     },
     scars = {
         { { 12, -6.9 }, { 34, 0 } },
         { { -12, -6.9 }, { -34, 0 } },
         { { 14, 25.3 }, { 28, 23 } },
         { { -14, 25.3 }, { -28, 23 } },
+        { { 13.5, -8.5 }, { 19, -6.4 } },
     },
     turrets = { { x = 0, y = -23 }, { x = -18, y = 11.5 }, { x = 18, y = 11.5 } },
 
@@ -2261,20 +2343,28 @@ ai_social = {
 -- BOUNTY (BountySystem.hpp): kill enough and the Rakshari send hunters
 -- ============================================================================
 bounty = {
-    trigger        = 10,     -- heat (threat cost of kills) before a contract can be put out
+    trigger        = 25,     -- heat (threat cost of kills) before a contract can be put out
     decay          = 0.05,   -- heat lost per second
-    chance         = 0.5,    -- per kill past the trigger
-    first_cooldown = 60,     -- s into a sector before the first hunt can start
-    cooldown       = 120,    -- s after a hunt ends before the next
+    chance         = 0.25,   -- per kill past the trigger
+    first_cooldown = 180,    -- s into a level before the first hunt can start
+    cooldown       = 300,    -- s after a hunt ends before the next
+    -- The FIRST level is for gearing up: for its first 15 min a contract is rare.
+    first_level_grace  = 900,   -- s
+    first_level_chance = 0.03,  -- per kill past the trigger, during the grace
+    -- Fighting a POI's guards (one in COMBAT within this range): the hunters
+    -- wait until the post is cleared or you leave it.
+    poi_hold_range = 2500,
     warn_time      = 8,      -- s of warning before they arrive
     spawn_distance = 2600,   -- px from you, off-screen
     step_down      = 0.3,    -- chance the party is one tier below your best
-    -- Your record as one number: sectors cleared, scrap ever picked up, kills.
-    rank = { per_sector = 1.0, per_scrap = 1 / 150, per_kill = 1 / 12 },
+    -- Your record as one number: levels cleared, scrap ever picked up, kills.
+    -- A whole first level (~80 kills, ~800 scrap) is about rank 3.6: Berserkers
+    -- at most. Barges come around level 2, the Bloodseeker's own around level 3.
+    rank = { per_sector = 2.0, per_scrap = 1 / 500, per_kill = 1 / 40 },
     tiers = {
         { name = "Raider bounty party",  min_rank = 0, units = { "RAIDER", "RAIDER", "RAIDER", "BERSERKER" } },
-        { name = "Berserker hunt",       min_rank = 2, units = { "BERSERKER", "BERSERKER", "BERSERKER", "MANIAC", "MANIAC" } },
-        { name = "Barge war party",      min_rank = 4, units = { "BARGE", "BARGE", "RAIDER", "RAIDER", "RAIDER", "RAIDER" } },
-        { name = "The Bloodseeker's own", min_rank = 6, units = { "BLOODSEEKER", "RAIDER", "RAIDER", "BERSERKER", "BERSERKER" } },
+        { name = "Berserker hunt",       min_rank = 3, units = { "BERSERKER", "BERSERKER", "BERSERKER", "MANIAC", "MANIAC" } },
+        { name = "Barge war party",      min_rank = 6, units = { "BARGE", "BARGE", "RAIDER", "RAIDER", "RAIDER", "RAIDER" } },
+        { name = "The Bloodseeker's own", min_rank = 9, units = { "BLOODSEEKER", "RAIDER", "RAIDER", "BERSERKER", "BERSERKER" } },
     },
 }

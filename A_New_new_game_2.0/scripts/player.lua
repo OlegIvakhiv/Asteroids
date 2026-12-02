@@ -200,7 +200,7 @@ parry_window = 0.3             -- Active parry frames (invincibility, deflection
 parry_anim_duration = 0.6      -- Visual spin duration (longer for smooth feel)
 parry_stun_duration = 1.5   -- How long enemies stay stunned
 parry_cooldown = 1.0           -- Cooldown before next parry
-parry_reflect_damage = 50   -- Damage reflected back to enemies
+parry_reflect_damage = 50   -- The parry hit on a ship (bash or contact). 6.8b: it's MELEE (melee rolls, barbs, Bloodrage)
 homing_missile_speed = 800  -- Speed of parried asteroid (pixels/sec)
 homing_turn_rate = 3.0      -- How aggressively homing missiles turn
 
@@ -241,6 +241,10 @@ parry_whiff_duration = 0.5
 
 
 weapon = {
+    -- 6.8: a round leaves with the ship's forward speed (along the aim, never
+    -- negative) x this. 1 = all of it, 0 = off.
+    inherit_velocity = 1.0,
+
     -- ===== NORMAL FIRE (much longer before overheat) =====
     shot_energy_cost = 6.0,
     shot_heat        = 5.0,    -- was 9.0 -> 20 shots / 4.0s instead of 11 / 2.2s
@@ -442,6 +446,8 @@ key_bindings = {
     vent   = "E",           -- Overheat vent QTE
     inventory = "I",        -- Inventory / equip screen (the run pauses)
     swap   = "Q",           -- Swap Primary loadout A <-> B (the mouse wheel does too)
+    ram    = "LControl",    -- Ganked Ram-Drive's RAM (only with that core fitted)
+    ram_alt = "MouseX1",    -- ...or mouse button 4
     -- Belt (consumables) is on 1..8. The repair kit starts in slot 1.
 
     -- NOT the fire button, deliberately. Players mash fire the instant they
@@ -459,7 +465,11 @@ refit = {
     yaw_drift_damping  = 3.0,   -- how fast that pull settles
     yaw_drift_max      = 240,   -- deg/s cap on drift
     recoil_yaw_scale   = 0.35,  -- nose kick from off-centre guns / wing-mounted Rift
-    gun_convergence    = 520,   -- px ahead where all plasma barrels meet
+    gun_convergence    = 520,   -- px ahead where all barrels meet when there's no cursor (hidden pilots)
+    -- 6.8: barrels meet on the CURSOR's distance, clamped to this range. A
+    -- cursor on the screen's rim (outer 12%) means "past the screen": max.
+    gun_convergence_min = 250,
+    gun_convergence_max = 1200,
 }
 
 
@@ -559,7 +569,7 @@ hull_classes = {
 
         -- SHOULDER BASH
         shoulder_bash     = 1,
-        shoulder_damage   = 20,
+        shoulder_damage   = 40,       -- 6.8b (was 20)
         shoulder_knock    = 750,
         shoulder_stun     = 0.9,
         shoulder_counter  = 1.75,     -- x1.75 when it breaks a charge
@@ -568,7 +578,7 @@ hull_classes = {
         ramming              = 1,
         ram_min_speed        = 12,
         ram_damage_per_speed = 3,
-        ram_base_damage      = 15,
+        ram_base_damage      = 25,    -- 6.8b (was 15)
         ram_medium_taken     = 0.35,
     },
 }

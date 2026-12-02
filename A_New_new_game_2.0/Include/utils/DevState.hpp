@@ -100,6 +100,10 @@ struct DevState {
     // ---- Requests to SystemManager (consumed there, same frame) ----
     bool requestReloadScripts = false;
     bool requestStockHold = false;      ///< STOCK THE HOLD: test gear into the cargo hold
+    bool requestOpenArmory = false;     ///< OPEN THE ARMORY: the inventory, on the armory tab
+
+    // ---- The armory (6.6): the inventory's dev tab, every item at any rarity ----
+    bool armory = false;
 
     /// Anything keyed by entity id must go on restart: ids restart at 1, so a
     /// stale "AI off" would land on an unrelated unit in the next run.

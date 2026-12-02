@@ -740,6 +740,13 @@ private:
             m_dev->requestStockHold = true;
             toast("TEST GEAR IN THE HOLD -- PRESS I");
         }
+        // The armory: every catalogue item, any rarity, from an inventory tab.
+        if (action(y, "OPEN THE ARMORY (EVERY ITEM)", !alive) && alive) {
+            m_dev->armory = true;
+            m_dev->requestOpenArmory = true;
+            m_dev->menuOpen = false;
+        }
+        toggle(y, "ARMORY TAB IN THE INVENTORY", m_dev->armory);
         {
             const bool armed = m_pick == Pick::TeleportPlayer;
             const tui::Rect r{ m_cx, y, m_cw, 26.f };

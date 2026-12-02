@@ -122,10 +122,15 @@ public:
             : sf::Color(235, 55, 70);
 
         m_layout.hull = { { x, y }, { 272.f, 22.f } };
-        drawBar(x, y, 260.f, 22.f, hpRatio, hpCol,
+        // Void corruption (6.8b): the bar keeps its full length; the max hull
+        // the Void has eaten is the purple, cracked end on the right.
+        const float corrupt = std::clamp(ps.corruption, 0.f, 0.6f);
+        const float liveW = 260.f * (1.f - corrupt);
+        drawBar(x, y, liveW, 22.f, hpRatio, hpCol,
             /*ghost*/ ghostRatio, sf::Color(150, 40, 45, 190),
             /*segment*/ 25.f / std::max(1.f, hp.maxHp),
             /*iframe*/ hp.invulTimer > 0.f);
+        if (corrupt > 0.002f) drawCorruption(x + liveW, y, 260.f - liveW, 22.f);
         y += 30.f;
 
         // ---- Deflector shield (6.4): a strip under the hull bar ----
@@ -188,6 +193,18 @@ public:
 
         if (enRatio > costRatio) {
             drawCostMarker(x, y, 260.f, 13.f, enRatio - costRatio);
+        }
+        // Static Hoard (6.8b): the banked charge is an overcharge laid over the
+        // bar from its right end, pale and shimmering (hoard 40 = 40 % of a
+        // 100-energy bar).
+        if ((ps.fx & fx::STATIC_HOARD) && ps.hoard > 0.2f) {
+            const float hw = 260.f * clamp01(ps.hoard / std::max(1.f, ps.maxEnergyDrive));
+            const float f = 0.5f + 0.5f * std::sin(m_time * 6.f);
+            const float hx = x + 260.f - hw;
+            quad(hx, y, hw, 13.f, sf::Color(225, 252, 255, static_cast<uint8_t>(120 + 70 * f)));
+            for (float t = hx + 6.f; t < hx + hw - 2.f; t += 9.f)          // fine hatching reads as "charge"
+                quad(t, y, 2.f, 13.f, sf::Color(90, 220, 255, 150), 8.f);
+            quad(hx - 1.f, y - 2.f, 2.f, 17.f, sf::Color(240, 255, 255, 230), 12.f);   // where the bank starts
         }
 
         // ---- Perfect dodge verdict: beside the bar the refund lands in ----
@@ -307,6 +324,36 @@ private:
             quad(px, py, w, h, sf::Color(255, 255, 255,
                 static_cast<uint8_t>(60 * f)));
         }
+    }
+
+    /// The corrupted end of the hull bar (6.8b): purple, a blackish rim, black cracks.
+    void drawCorruption(float px, float py, float w, float h) const {
+        quad(px - 1.f, py - 3.f, w + 4.f, h + 6.f, sf::Color(8, 4, 12, 240));          // blackish outline
+        const float f = 0.5f + 0.5f * std::sin(m_time * 2.2f);
+        quad(px + 1.f, py, w, h, sf::Color(static_cast<uint8_t>(96 + 22 * f), 34, static_cast<uint8_t>(150 + 30 * f), 240));
+        quad(px + 1.f, py, w, h * 0.3f, sf::Color(170, 110, 230, 90));
+        // Cracks: fixed jagged lines (seeded by position along the bar, so they don't crawl).
+        sf::VertexArray cr(sf::PrimitiveType::Lines);
+        const sf::Color k(6, 2, 10, 235);
+        for (float cx = 6.f; cx < w - 2.f; cx += 17.f) {
+            const float seed = std::sin((px + cx) * 12.9898f) * 43758.5453f;
+            const float r = seed - std::floor(seed);
+            float lx = px + cx + 12.f;   // follows the bar's skew at the top
+            float ly = py;
+            const int steps = 3;
+            for (int s = 1; s <= steps; ++s) {
+                const float ny = py + h * s / steps;
+                const float nx = px + cx + 12.f * (1.f - static_cast<float>(s) / steps) + ((s & 1) ? 4.f : -3.f) * (0.5f + r);
+                cr.append({ { lx, ly }, k });
+                cr.append({ { nx, ny }, k });
+                if (s == 2 && r > 0.45f) {   // a branch
+                    cr.append({ { nx, ny }, k });
+                    cr.append({ { nx + 6.f, ny - h * 0.2f }, k });
+                }
+                lx = nx; ly = ny;
+            }
+        }
+        m_window->draw(cr);
     }
 
     void drawPip(float px, float py, float w, float h, float t, sf::Color c) const {

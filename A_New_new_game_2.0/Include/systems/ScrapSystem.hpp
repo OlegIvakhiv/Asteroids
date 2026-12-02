@@ -131,8 +131,8 @@ public:
                         // Salvager rigs: the gain rounds through a carry, so +12 % on
                         // 5-scrap cubes still pays out exactly over a run.
                         int value = s.value;
-                        if (pc && pc->gear.scrapGainMul != 1.f) {
-                            pc->scrapGainCarry += s.value * (pc->gear.scrapGainMul - 1.f);
+                        if (pc && pc->gear.scrapGainMul * pc->fxScrapMul != 1.f) {
+                            pc->scrapGainCarry += s.value * (pc->gear.scrapGainMul * pc->fxScrapMul - 1.f);
                             const int extra = static_cast<int>(std::floor(pc->scrapGainCarry));
                             pc->scrapGainCarry -= static_cast<float>(extra);
                             value += extra;

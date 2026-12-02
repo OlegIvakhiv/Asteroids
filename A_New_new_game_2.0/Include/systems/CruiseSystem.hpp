@@ -67,7 +67,7 @@ public:
         for (size_t i = 0; i < m_em->enemies.size() && i < m_em->transforms.size(); ++i) {
             auto& ec = m_em->enemies[i];
             if (ec.playerHitTimer > 0.f) ec.playerHitTimer -= dt;
-            if (i == pi || !isEnemy(i)) continue;
+            if (i == pi || !isEnemy(i) || ec.dummy) continue;   // dev dummies never mean HUNT
             const bool hunting = !ec.dormant && ec.visualState == EnemyState::COMBAT;
             if (!hunting && ec.playerHitTimer <= 0.f) continue;
             const sf::Vector2f q = m_em->transforms[i].position;
