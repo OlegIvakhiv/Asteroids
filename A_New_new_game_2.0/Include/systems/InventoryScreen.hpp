@@ -5,13 +5,18 @@
  * ============================================================================
  * WHAT IT IS
  * ============================================================================
- * The 1920x1080 layout from the approved mockup, drawn as a WINDOW inset over
- * the frozen game (InventorySystem owns it; SystemManager freezes the world
- * while GameState::Inventory is up).
- *   - Opens like the terminal's pages: a line across, the window unfolds from
- *     the centre line, then each part is revealed in turn. Closing folds it.
+ * A compact window (7.0) over the frozen, shaded game (InventorySystem owns
+ * it; SystemManager freezes the world while GameState::Inventory is up).
+ *   - It slides up from the bottom of the screen; closing slides it away.
+ *   - STATS / CRAFT / (ARMORY) and RUN RECORD are icon tabs OUTSIDE the
+ *     window. Their panels slide out beside it and the window moves over to
+ *     make room, so a panel never covers the ship, the slots or the hold.
  *   - The ship in the middle sways a little; the slots hang off the parts they
  *     fit, re-seated every opening, with data pulses running down the leads.
+ *   - HOLD the mouse on an item for a second: a holographic card unfolds from
+ *     a line with its big numbers (DPS and per shot for guns), rolls and the
+ *     red / green comparison with what's fitted. RMB opens the actions the
+ *     same way.
  *
  * ============================================================================
  * CONTROLS
@@ -20,8 +25,10 @@
  *              to put it there (swaps if occupied), anywhere else to snap back.
  *   LMB        click to pick, click a slot to place, click the pick again to
  *              quick fit / take off (the 6.0 way still works).
+ *   HOVER 1 S  the holographic item card (inventory.hover_delay).
  *   RMB        the action menu: EQUIP / TAKE OFF, USE, PUT ON BELT / MOVE TO
- *              HOLD, DIVIDE STACK (a slider), INFO (the big window), DROP.
+ *              HOLD, DIVIDE STACK (a slider), INFO (the big window), SCRAP
+ *              (scrap + a material, 7.0), DROP.
  *   1-8        put the picked consumable on that belt slot.
  *   ESC        closes the top popup, then the screen. I closes the screen.
  * IN COMBAT the fitting is locked (the menu says why); the hold and belt sort.
@@ -35,7 +42,7 @@
  * row. Since 6.4 these are the ship's real numbers (thorns excepted).
  *
  * @author Oleg Ivakhiv
- * @version 1.1 (Stage 6.1)
+ * @version 2.0 (Stage 7.0)
  */
 
 #pragma once
@@ -100,6 +107,7 @@ public:
         m_msg.clear(); m_msgT = 0.f;
         m_locked = locked;
         m_animT = 0.f; m_closing = false; m_closeT = 0.f;
+        m_hoverLoc = {}; m_hoverT = 0.f;
         m_ui.primeInput();
         m_ui.resetReveal();
         m_prevLeft = sf::Mouse::isButtonPressed(sf::Mouse::Button::Left);
@@ -129,10 +137,11 @@ public:
         const float k = 1.f - std::exp(-14.f * dt);
         m_leftT += ((m_leftOpen ? 1.f : 0.f) - m_leftT) * k;
         m_rightT += ((m_rightOpen ? 1.f : 0.f) - m_rightT) * k;
+        m_shiftT += ((m_leftOpen ? 1.f : (m_rightOpen ? -1.f : 0.f)) - m_shiftT) * k;
         m_loadShown += (m_inv->load() - m_loadShown) * (1.f - std::exp(-8.f * dt));
 
-        // The mouse, in the window's own coordinates.
-        m_mouse = m_window->mapPixelToCoords(sf::Mouse::getPosition(*m_window), windowView(1.f));
+        // The mouse, in the window's own canvas coordinates.
+        m_mouse = m_window->mapPixelToCoords(sf::Mouse::getPosition(*m_window), canvasView());
         m_dragPos += (m_mouse - m_dragPos) * std::min(1.f, dt * 28.f);
 
         if (!m_closing) {
@@ -148,24 +157,34 @@ public:
 
         if (interactive()) handleInput();
         else m_prevLeft = m_ui.leftDown();
+        tickHover(dt);
 
-        const float u = unfold();
+        // The frozen game, shaded; the window's shadow; then the window.
+        const float o = slide();
         m_window->setView(m_ui.uiView());
-        m_ui.veil(0.5f * std::clamp(m_closing ? u : m_animT / OPEN_LINE, 0.f, 1.f));
-        if (u > 0.01f) {
-            m_window->setView(windowView(u));
-            drawScreen();
-            m_window->setView(m_ui.uiView());
-        }
-        drawFrame(u);
+        m_ui.veil(0.42f * o);
+        const R f = windowRect();
+        ui::fill(*m_window, f.x + 14.f, f.y + 18.f, f.w, f.h, sf::Color(0, 0, 0, static_cast<std::uint8_t>(130 * o)));
+        m_window->setView(canvasView());
+        drawPanels();      // under the window's edge until they slide out
+        drawScreen();
+        m_window->setView(m_ui.uiView());
+        drawFrame(o);
         return false;
     }
 
     bool closing() const { return m_closing; }
 
 private:
-    static constexpr float DW = 1920.f, DH = 1080.f;
-    static constexpr float PANEL_H = 760.f;    ///< the slide-outs stop above the cargo row
+    static constexpr float DW = 1920.f, DH = 1080.f;   ///< the screen (design units)
+    // 7.0: the window's own canvas, drawn at SCALE. The side panels and their
+    // icon tabs live outside it, in the same canvas units.
+    static constexpr float CW = 1700.f, CH = 1020.f;
+    static constexpr float SCALE = 0.845f;   ///< window + one panel + both tab columns fit 1920
+    static constexpr float PW = 430.f, TABW = 56.f;
+    static constexpr float PANEL_H = 900.f;    ///< the slide-outs' working height
+    static constexpr float CARGO_X = 230.f, BELT_X = 910.f;
+    static constexpr float HOLO_W = 440.f;
 
     // ---- palette (the mockup's) ----
     inline static const sf::Color BG{ 2, 3, 5 }, PANEL{ 6, 8, 12 }, CELL{ 11, 16, 23 };
@@ -174,6 +193,7 @@ private:
     inline static const sf::Color STOCK{ 59, 71, 89 }, CONS{ 20, 150, 159 }, CONS_T{ 95, 214, 224 };
     inline static const sf::Color AMB_HOT{ 255, 165, 40 }, VIOL{ 180, 108, 255 }, BONE{ 230, 221, 200 };
     inline static const sf::Color GOOD{ 80, 240, 130 }, BAD{ 255, 90, 74 };
+    inline static const sf::Color MAT{ 150, 118, 84 }, MAT_T{ 214, 182, 140 };   ///< materials (7.0)
 
     void beginClose() {
         if (m_closing) return;
@@ -212,7 +232,7 @@ private:
     struct HangSlot { R box; std::vector<sf::Vector2f> anchors; sf::Color color; const char* label; int fit; };
     std::array<HangSlot, H_COUNT> m_hang;
 
-    static constexpr float CX = 880.f, CY = 430.f;
+    static constexpr float CX = 800.f, CY = 430.f;
     float m_shipScale = 5.2f;
     sf::Transform m_shipXf;
 
@@ -222,20 +242,21 @@ private:
         const int cols = std::max(9, (n + 1) / 2);
         const float pitch = 630.f / cols;
         const float s = std::min(64.f, pitch - 6.f);
-        return { 96.f + (i % cols) * pitch, 870.f + (i / cols) * 70.f, s, s };
+        return { CARGO_X + (i % cols) * pitch, 870.f + (i / cols) * 70.f, s, s };
     }
-    static R beltRect(int i) { return { 768.f + i * 64.f, 890.f, 58.f, 58.f }; }
-    static R rigRect(int r) { return { 1470.f, 218.f + r * 92.f, 296.f, 80.f }; }
+    static R beltRect(int i) { return { BELT_X + i * 64.f, 890.f, 58.f, 58.f }; }
+    static R rigRect(int r) { return { 1370.f, 218.f + r * 92.f, 296.f, 80.f }; }
     static R rigIcon(int r) { const R b = rigRect(r); return { b.x, b.y + 2.f, 76.f, 76.f }; }
     R abRect(int l) const { const R& b = m_hang[H_PRIMARY].box; return { b.x + b.w - 36.f, b.y + 12.f + l * 30.f, 26.f, 24.f }; }
-    float leftX() const { return -460.f + 460.f * m_leftT; }
-    float rightX() const { return DW - 460.f * m_rightT; }
-    /// Two tabs on the left edge share one slide-out: 0 STATS, 1 CRAFT.
-    R leftTab(int page) const {
-        if (armoryOn()) return { leftX() + 460.f, 230.f + page * 180.f, 36.f, 168.f };   // three tabs
-        return { leftX() + 460.f, page == 0 ? 300.f : 490.f, 36.f, 170.f };
-    }
-    R rightTab() const { return { rightX() - 36.f, 380.f, 36.f, 200.f }; }
+    /// 7.0: the left panel's left edge. Closed, it sits under the window
+    /// (x 0..PW); open, it is out beside it (x -PW..0).
+    float leftX() const { return -PW * m_leftT; }
+    /// The right panel's left edge: CW-PW closed (under the window), CW open.
+    float rightX() const { return CW - PW + PW * m_rightT; }
+    /// Icon tabs on the window's left edge, riding the panel's outer edge:
+    /// 0 STATS, 1 CRAFT, 2 ARMORY (dev).
+    R leftTab(int page) const { return { leftX() - TABW, 150.f + page * 84.f, TABW - 6.f, 76.f }; }
+    R rightTab() const { return { rightX() + PW + 6.f, 150.f, TABW - 6.f, 76.f }; }
 
     /// Seat the five hanging slots round the ship: each anchored to the part
     /// it fits, then nudged apart. A new arrangement every opening.
@@ -305,7 +326,7 @@ private:
         for (int h = 0; h < H_COUNT; ++h) {
             const float r = ang[h] * tdraw::PI / 180.f;
             float bx = CX + RX * std::cos(r), by = CY + RY * std::sin(r);
-            bx = std::clamp(bx, 380.f + BW * 0.5f, 1430.f - BW * 0.5f);
+            bx = std::clamp(bx, 300.f + BW * 0.5f, 1350.f - BW * 0.5f);
             by = std::clamp(by, 150.f + BH * 0.5f, 712.f - BH * 0.5f);
             m_hang[h] = { { std::round(bx - BW * 0.5f), std::round(by - BH * 0.5f), BW, BH }, *anchors[h], cols[h], labels[h], fits[h] };
         }
@@ -404,8 +425,9 @@ private:
     void bar(sf::Vector2f a, sf::Vector2f b, float w, sf::Color c) {
         tdraw::Batch bt; bt.line(a, b, w, c); bt.draw(T());
     }
-    void txt(const std::string& s, float x, float y, unsigned size, sf::Color c, float sp = 1.4f) { m_ui.text({ x, y }, s, size, c, true, sp); }
-    void txtR(const std::string& s, float right, float y, unsigned size, sf::Color c, float sp = 1.4f) { m_ui.textRight(right, y, s, size, c, true, sp); }
+    sf::Color fade(sf::Color c) const { c.a = static_cast<std::uint8_t>(c.a * m_fadeK); return c; }
+    void txt(const std::string& s, float x, float y, unsigned size, sf::Color c, float sp = 1.4f) { m_ui.text({ x, y }, s, size, fade(c), true, sp); }
+    void txtR(const std::string& s, float right, float y, unsigned size, sf::Color c, float sp = 1.4f) { m_ui.textRight(right, y, s, size, fade(c), true, sp); }
     float tw(const std::string& s, unsigned size, float sp = 1.4f) const { return m_ui.textWidth(s, size, true, sp); }
 
     /// Fit `s` into `maxW`: smaller first, then cut.
@@ -426,18 +448,21 @@ private:
         if (!d) return sf::Color(24, 34, 44);
         if (stockView(it, d)) return STOCK;
         if (d->slot == inv::Slot::Consumable) return CONS;
+        if (d->slot == inv::Slot::Material) return MAT;
         return m_inv->cat->rarity(it.tier).color;
     }
     sf::Color tierText(const inv::Item& it, const inv::ItemDef* d) const {
         if (!d) return DIM;
         if (stockView(it, d)) return DIM;
         if (d->slot == inv::Slot::Consumable) return CONS_T;
+        if (d->slot == inv::Slot::Material) return MAT_T;
         return m_inv->cat->rarity(it.tier).text;
     }
     std::string tierName(const inv::Item& it, const inv::ItemDef* d) const {
         if (!d) return "-";
         if (stockView(it, d)) return "STOCK";
         if (d->slot == inv::Slot::Consumable) return "CONSUMABLE";
+        if (d->slot == inv::Slot::Material) return "MATERIAL";
         const inv::Rarity& r = m_inv->cat->rarity(it.tier);
         return (d->rakshari() && !r.rakshari.empty()) ? r.rakshari : r.name;
     }
@@ -457,8 +482,8 @@ private:
     // ---- TOP BAR ----
     void drawTopBar() {
         sf::RenderTarget& t = T();
-        ui::fill(t, 0.f, 0.f, DW, 72.f, PANEL);
-        ui::fill(t, 0.f, 71.f, DW, 1.f, LINE_MID);
+        ui::fill(t, 0.f, 0.f, CW, 72.f, PANEL);
+        ui::fill(t, 0.f, 71.f, CW, 1.f, LINE_MID);
         const std::string name = (m_shipName && !m_shipName->empty()) ? *m_shipName : "UNNAMED";
         txt("HUNTER-NET // MANIFEST", 48.f, 12.f, 11, DIM);
         txtFit(name, 48.f, 28.f, 28, ui::CYAN, 320.f);
@@ -485,13 +510,13 @@ private:
         std::snprintf(b, sizeof b, "HEAT %.0f / %.0f - RANK %.1f", heat, trig, rank());
         txt(b, x + 138.f, 33.f, 15, sf::Color(255, 154, 98));
 
-        x = 1110.f;
+        x = 1010.f;
         txt("VOID", x, 12.f, 11, DIM);
         box({ x, 36.f, 110.f, 12.f }, sf::Color(26, 16, 38), sf::Color(74, 42, 120));
         txt("NO READING", x + 124.f, 33.f, 15, sf::Color(120, 100, 150));
 
-        txtR("HOLD - RUN SUSPENDED", DW - 40.f, 14.f, 15, ui::AMBER);
-        txtR("[I] CLOSE   [DRAG] MOVE   [LMB x2] QUICK FIT   [RMB] ACTIONS   [1-8] TO BELT", DW - 40.f, 42.f, 11, DIM);
+        txtR("HOLD - RUN SUSPENDED", CW - 40.f, 14.f, 15, ui::AMBER);
+        txtR("[I] CLOSE  [HOVER] DETAILS  [DRAG] MOVE  [RMB] ACTIONS", CW - 40.f, 42.f, 11, DIM);
     }
 
     float rank() const {
@@ -638,7 +663,7 @@ private:
 
     void drawRigs() {
         const sf::Vector2f m = mouse();
-        txt("RIGS - 4", 1470.f, 190.f, 12, DIM);
+        txt("RIGS - 4", 1370.f, 190.f, 12, DIM);
         for (int r = 0; r < 4; ++r) {
             const int f = inv::FIT_RIG0 + r;
             const inv::Loc here{ inv::Loc::Fitted, f };
@@ -667,7 +692,7 @@ private:
     // ---- LOAD BAR ----
     void drawLoad() {
         sf::RenderTarget& t = T();
-        const float X = 470.f, Y = 744.f, W = 820.f, SC = 1.25f;
+        const float X = 440.f, Y = 744.f, W = 820.f, SC = 1.25f;
         const float cap = capacityNow(), load = m_inv->load();
         const auto px = [&](float l) { return std::min(W - 2.f, l / cap / SC * W); };
         const inv::LoadBand band = inv::Inventory::bandFor(*m_lua, load, cap);
@@ -730,8 +755,8 @@ private:
         const sf::Vector2f m = mouse();
         int used = 0;
         for (const auto& c : m_inv->cargo) if (!c.empty()) ++used;
-        txt("CARGO HOLD", 96.f, 846.f, 13, ui::TEXT);
-        txt(std::to_string(used) + " / " + std::to_string(m_inv->cargo.size()) + " - NOT COUNTED IN LOAD", 236.f, 848.f, 11, DIM);
+        txt("CARGO HOLD", CARGO_X, 846.f, 13, ui::TEXT);
+        txt(std::to_string(used) + " / " + std::to_string(m_inv->cargo.size()) + " - NOT COUNTED IN LOAD", CARGO_X + 140.f, 848.f, 11, DIM);
         for (int i = 0; i < static_cast<int>(m_inv->cargo.size()); ++i) {
             const R r = cargoRect(i);
             const inv::Loc here{ inv::Loc::Cargo, i };
@@ -748,8 +773,8 @@ private:
 
     void drawBelt() {
         const sf::Vector2f m = mouse();
-        txt("BELT", 768.f, 866.f, 13, ui::TEXT);
-        txt("CONSUMABLES - KEYS 1-8", 840.f, 868.f, 11, DIM);
+        txt("BELT", BELT_X, 866.f, 13, ui::TEXT);
+        txt("CONSUMABLES - KEYS 1-8", BELT_X + 72.f, 868.f, 11, DIM);
         for (int i = 0; i < static_cast<int>(m_inv->belt.size()); ++i) {
             const R r = beltRect(i);
             const inv::Loc here{ inv::Loc::Belt, i };
@@ -764,34 +789,78 @@ private:
         }
     }
 
-    // ---- SLIDE-OUT PANELS ----
-    void tab(const R& r, const std::string& label, sf::Color c, bool flip) {
-        box(r, PANEL, c);
-        if (!m_font) return;
-        sf::Text tx(m_ui.fontFor(true), label, 13);
-        tx.setLetterSpacing(1.4f);
-        tx.setFillColor(c);
-        const sf::FloatRect lb = tx.getLocalBounds();
-        tx.setOrigin({ lb.position.x + lb.size.x * 0.5f, lb.position.y + lb.size.y * 0.5f });
-        tx.setRotation(sf::degrees(flip ? 90.f : -90.f));
-        tx.setPosition({ r.x + r.w * 0.5f, r.y + r.h * 0.5f });
-        T().draw(tx);
+    // ---- SIDE PANELS AND THEIR ICON TABS (7.0: outside the window) ----
+    enum TabIcon { TI_STATS, TI_CRAFT, TI_ARMORY, TI_RECORD };
+
+    /// An icon tab: a small square plate with a drawn icon and its name under.
+    void tab(const R& r, TabIcon ic, const char* label, sf::Color c, bool on) {
+        const bool hot = r.has(mouse()) && !anyPopup();
+        ui::fill(T(), r.x + 4.f, r.y + 5.f, r.w, r.h, sf::Color(0, 0, 0, 110));
+        box(r, on ? ui::alpha(c, 0.22f) : (hot ? sf::Color(14, 22, 30) : PANEL), on || hot ? c : ui::alpha(c, 0.6f), on ? 2.f : 1.f);
+        const sf::Vector2f o{ r.x + r.w * 0.5f, r.y + 28.f };
+        tdraw::Batch b;
+        switch (ic) {
+        case TI_STATS:     // three bars of different length
+            for (int i = 0; i < 3; ++i) {
+                const float w = (i == 0 ? 26.f : i == 1 ? 16.f : 21.f);
+                b.line({ o.x - 13.f, o.y - 9.f + i * 9.f }, { o.x - 13.f + w, o.y - 9.f + i * 9.f }, 4.f, c);
+            }
+            break;
+        case TI_CRAFT: {   // a gear
+            b.ring(o, 9.f, 3.f, c, 20);
+            for (int i = 0; i < 8; ++i) {
+                const float a = tdraw::TAU * i / 8.f;
+                b.line({ o.x + std::cos(a) * 10.f, o.y + std::sin(a) * 10.f }, { o.x + std::cos(a) * 15.f, o.y + std::sin(a) * 15.f }, 4.f, c);
+            }
+            break;
+        }
+        case TI_ARMORY:    // a crate
+            b.line({ o.x - 14.f, o.y - 10.f }, { o.x + 14.f, o.y - 10.f }, 2.f, c);
+            b.line({ o.x - 14.f, o.y + 12.f }, { o.x + 14.f, o.y + 12.f }, 2.f, c);
+            b.line({ o.x - 14.f, o.y - 10.f }, { o.x - 14.f, o.y + 12.f }, 2.f, c);
+            b.line({ o.x + 14.f, o.y - 10.f }, { o.x + 14.f, o.y + 12.f }, 2.f, c);
+            b.line({ o.x - 14.f, o.y - 10.f }, { o.x + 14.f, o.y + 12.f }, 2.f, c);
+            b.line({ o.x + 14.f, o.y - 10.f }, { o.x - 14.f, o.y + 12.f }, 2.f, c);
+            break;
+        case TI_RECORD:    // a log: lines with tally marks
+            b.line({ o.x - 12.f, o.y - 13.f }, { o.x + 12.f, o.y - 13.f }, 2.f, c);
+            b.line({ o.x - 12.f, o.y + 13.f }, { o.x + 12.f, o.y + 13.f }, 2.f, c);
+            b.line({ o.x - 12.f, o.y - 13.f }, { o.x - 12.f, o.y + 13.f }, 2.f, c);
+            b.line({ o.x + 12.f, o.y - 13.f }, { o.x + 12.f, o.y + 13.f }, 2.f, c);
+            for (int i = 0; i < 4; ++i) b.line({ o.x - 7.f + i * 4.5f, o.y - 6.f }, { o.x - 7.f + i * 4.5f, o.y + 6.f }, 2.f, c);
+            b.line({ o.x - 9.f, o.y + 5.f }, { o.x + 9.f, o.y - 5.f }, 2.f, c);
+            break;
+        }
+        b.draw(T());
+        const float w = tw(label, 9, 1.f);
+        txt(label, r.x + (r.w - w) * 0.5f, r.y + r.h - 18.f, 9, on || hot ? c : ui::alpha(c, 0.8f), 1.f);
     }
 
-    void drawLeftPanel() {
-        const float x = leftX();
-        if (m_leftT > 0.01f) {
-            ui::fill(T(), x, 72.f, 460.f, PANEL_H, PANEL);
-            ui::fill(T(), x + 459.f, 72.f, 1.f, PANEL_H, LINE_MID);
-            if (m_leftPage == 0) drawStats(x + 32.f, 90.f, 396.f);
-            else if (m_leftPage == 1) drawCraft(x + 32.f, 90.f, 396.f);
-            else drawArmory(x + 32.f, 90.f, 396.f);
-        }
+    /// Both panels and their tabs. Drawn BEFORE the window's ground, so a
+    /// closed panel hides under the window and slides out from its edge.
+    void drawPanels() {
         if (m_leftPage == 2 && !armoryOn()) { m_leftPage = 0; m_leftOpen = false; }
+        if (m_leftT > 0.01f) {
+            const float x = leftX();
+            ui::fill(T(), x, 0.f, PW, CH, PANEL);
+            ui::fill(T(), x, 0.f, 1.f, CH, LINE_MID);
+            ui::fill(T(), x, 0.f, PW, 2.f, ui::alpha(m_leftPage == 1 ? ui::AMBER : m_leftPage == 2 ? sf::Color(255, 120, 90) : ui::CYAN, 0.8f));
+            if (m_leftPage == 0) drawStats(x + 22.f, 90.f, 388.f);
+            else if (m_leftPage == 1) drawCraft(x + 22.f, 90.f, 388.f);
+            else drawArmory(x + 22.f, 90.f, 388.f);
+        }
+        if (m_rightT > 0.01f) {
+            const float x = rightX();
+            ui::fill(T(), x, 0.f, PW, CH, PANEL);
+            ui::fill(T(), x + PW - 1.f, 0.f, 1.f, CH, LINE_MID);
+            ui::fill(T(), x, 0.f, PW, 2.f, ui::alpha(ui::AMBER, 0.8f));
+            drawRecord(x + 22.f, 90.f, 388.f);
+        }
         const bool s = m_leftOpen && m_leftPage == 0, c = m_leftOpen && m_leftPage == 1, a = m_leftOpen && m_leftPage == 2;
-        tab(leftTab(0), s ? "< HIDE" : "STATS >", ui::CYAN, false);
-        tab(leftTab(1), c ? "< HIDE" : "CRAFT >", ui::AMBER, false);
-        if (armoryOn()) tab(leftTab(2), a ? "< HIDE" : "ARMORY >", sf::Color(255, 120, 90), false);
+        tab(leftTab(0), TI_STATS, "STATS", ui::CYAN, s);
+        tab(leftTab(1), TI_CRAFT, "CRAFT", ui::AMBER, c);
+        if (armoryOn()) tab(leftTab(2), TI_ARMORY, "ARMORY", sf::Color(255, 120, 90), a);
+        tab(rightTab(), TI_RECORD, "RECORD", ui::AMBER, m_rightOpen);
     }
 
     // ========================================================================
@@ -823,12 +892,12 @@ private:
         });
         return v;
     }
-    R armTierBtn(int t) const { return { leftX() + 32.f + t * 80.f, 150.f, 74.f, 28.f }; }
+    R armTierBtn(int t) const { return { leftX() + 16.f + t * 80.f, 150.f, 74.f, 28.f }; }
     R armCell(int i) const {
-        return { leftX() + 32.f + (i % ARM_COLS) * ARM_CELL, 196.f + (i / ARM_COLS) * ARM_CELL, ARM_CELL - 4.f, ARM_CELL - 4.f };
+        return { leftX() + 22.f + (i % ARM_COLS) * ARM_CELL, 196.f + (i / ARM_COLS) * ARM_CELL, ARM_CELL - 4.f, ARM_CELL - 4.f };
     }
-    R armBtn(int k) const { return { leftX() + 32.f + k * 134.f, 72.f + PANEL_H - 50.f, 126.f, 32.f }; }
-    R rangeBtn() const { return { leftX() + 32.f, 72.f + PANEL_H - 90.f, 394.f, 32.f }; }
+    R armBtn(int k) const { return { leftX() + 14.f + k * 134.f, 72.f + PANEL_H - 50.f, 126.f, 32.f }; }
+    R rangeBtn() const { return { leftX() + 18.f, 72.f + PANEL_H - 90.f, 394.f, 32.f }; }
 
     /// The tier this item will actually come in (its own range wins).
     int armTierFor(const inv::ItemDef* d) const { return std::clamp(m_armTier, d->minTier, d->maxTier); }
@@ -955,7 +1024,7 @@ private:
         }
         return v;
     }
-    R craftRow(int i) const { return { leftX() + 24.f, 200.f + i * 150.f, 412.f, 138.f }; }
+    R craftRow(int i) const { return { leftX() + 14.f, 200.f + i * 150.f, 402.f, 138.f }; }
     R craftBtn(int i) const { const R r = craftRow(i); return { r.x + r.w - 124.f, r.y + r.h - 44.f, 112.f, 34.f }; }
 
     /// Why this can't be made right now, or empty.
@@ -1041,16 +1110,6 @@ private:
                 txt(label, b.x + (b.w - tw(label, 12)) * 0.5f, b.y + 10.f, 12, ok ? GOOD : DEAD);
             }
         }
-    }
-
-    void drawRightPanel() {
-        const float x = rightX();
-        if (m_rightT > 0.01f) {
-            ui::fill(T(), x, 72.f, 460.f, PANEL_H, PANEL);
-            ui::fill(T(), x, 72.f, 1.f, PANEL_H, LINE_MID);
-            drawRecord(x + 32.f, 90.f, 396.f);
-        }
-        tab(rightTab(), m_rightOpen ? "HIDE >" : "< RUN RECORD", ui::AMBER, true);
     }
 
     void drawRecord(float x, float y, float w) {
@@ -1155,6 +1214,7 @@ private:
         const bool released = !down && m_prevLeft;
         m_prevLeft = down;
         const bool rPressed = m_ui.rightEdge();
+        if (pressed || rPressed) { m_hoverLoc = {}; m_hoverT = 0.f; }   // a click puts the card away
 
         // ---- popups take everything while open ----
         if (m_splitOpen) { splitInput(m, down, pressed); return; }
@@ -1193,10 +1253,10 @@ private:
             return;
         }
 
-        // ---- tabs ----
+        // ---- tabs (one side panel at a time: the window moves over for it) ----
         for (int pg = 0; pg < (armoryOn() ? 3 : 2); ++pg) if (pressed && leftTab(pg).has(m)) {
             if (m_leftOpen && m_leftPage == pg) m_leftOpen = false;
-            else { m_leftOpen = true; m_leftPage = pg; }
+            else { m_leftOpen = true; m_leftPage = pg; m_rightOpen = false; }
             sfx("term.select");
             return;
         }
@@ -1206,11 +1266,9 @@ private:
             for (int i = 0; i < static_cast<int>(cs.size()); ++i) if (craftBtn(i).has(m)) { startCraft(cs[i]); return; }
         }
         if ((pressed || rPressed) && m_leftOpen && m_leftPage == 2 && armoryOn() && m_leftT > 0.9f
-            && m.x < leftX() + 460.f && m.y > 72.f && m.y < 72.f + PANEL_H) { armoryInput(m, pressed, rPressed); return; }
-        if (pressed && rightTab().has(m)) { m_rightOpen = !m_rightOpen; sfx("term.select"); return; }
-        const bool overLeft = m_leftT > 0.02f && m.x < leftX() + 460.f && m.y > 72.f && m.y < 72.f + PANEL_H;
-        const bool overRight = m_rightT > 0.02f && m.x > rightX() && m.y > 72.f && m.y < 72.f + PANEL_H;
-        if (overLeft || overRight) { if (released) m_press = {}; return; }
+            && m.x < 0.f && m.x > leftX()) { armoryInput(m, pressed, rPressed); return; }
+        if (pressed && rightTab().has(m)) { m_rightOpen = !m_rightOpen; if (m_rightOpen) m_leftOpen = false; sfx("term.select"); return; }
+        if (m.x < 0.f || m.x > CW) { if (released) m_press = {}; return; }   // outside the window
 
         // ---- Primary A / B ----
         for (int l = 0; l < 2; ++l) if (pressed && abRect(l).has(m)) {
@@ -1279,7 +1337,7 @@ private:
     }
 
     // ---- the action menu ----
-    enum MenuAct { A_EQUIP, A_TAKE_OFF, A_USE, A_TO_BELT, A_TO_HOLD, A_SPLIT, A_INFO, A_DROP };
+    enum MenuAct { A_EQUIP, A_TAKE_OFF, A_USE, A_TO_BELT, A_TO_HOLD, A_SPLIT, A_INFO, A_SCRAP, A_DROP };
     struct MenuOpt { MenuAct act; std::string label; bool enabled; std::string why; };
 
     void openMenu(const inv::Loc& l, sf::Vector2f at) {
@@ -1295,6 +1353,9 @@ private:
             else m_menuOpts.push_back({ A_TO_BELT, "PUT ON BELT", m_inv->quickFitTarget(l).valid(), "BELT FULL" });
             if (it->count > 1) m_menuOpts.push_back({ A_SPLIT, "DIVIDE STACK", true, "" });
         }
+        else if (d && d->slot == inv::Slot::Material) {   // 7.0: materials only sort, split, scrap, drop
+            if (it->count > 1) m_menuOpts.push_back({ A_SPLIT, "DIVIDE STACK", true, "" });
+        }
         else if (d && fitted) {
             m_menuOpts.push_back({ A_TAKE_OFF, "TAKE OFF", !m_locked && m_inv->quickFitTarget(l).valid(), m_locked ? "IN COMBAT" : "HOLD FULL" });
         }
@@ -1302,9 +1363,13 @@ private:
             m_menuOpts.push_back({ A_EQUIP, "EQUIP", !m_locked, "IN COMBAT" });
         }
         m_menuOpts.push_back({ A_INFO, "INFO", true, "" });
+        if (d && d->slot != inv::Slot::Consumable) {   // 7.0: gear and materials scrap into scrap (+ a material)
+            const Salvage s = salvageOf(*it, d);
+            m_menuOpts.push_back({ A_SCRAP, "SCRAP  +" + std::to_string(s.scrap), !(fitted && m_locked), "IN COMBAT" });
+        }
         if (d) m_menuOpts.push_back({ A_DROP, it->count > 1 ? "DROP STACK" : "DROP", !(fitted && m_locked), "IN COMBAT" });
         const float w = 250.f, h = 40.f + m_menuOpts.size() * 32.f;
-        m_menuPos = { std::clamp(at.x + 8.f, 8.f, DW - w - 8.f), std::clamp(at.y + 8.f, 80.f, DH - h - 8.f) };
+        m_menuPos = { std::clamp(at.x + 8.f, 8.f, CW - w - 8.f), std::clamp(at.y + 8.f, 80.f, CH - h - 8.f) };
         m_menuOpen = true;
         m_menuT = 0.f;
         m_sel = l;
@@ -1341,6 +1406,7 @@ private:
             break;
         }
         case A_INFO: m_infoLoc = l; m_infoOpen = true; m_infoT = 0.f; sfx("term.page.open"); break;
+        case A_SCRAP: scrapAt(l); break;
         case A_DROP: {
             inv::Item* it = m_inv->at(l);
             if (!it || it->empty()) break;
@@ -1356,6 +1422,72 @@ private:
         }
     }
 
+    // ---- SCRAP (7.0) ----
+    // Gear breaks down into scrap plus a material by type (items.lua ->
+    // inventory.salvage). Materials do nothing yet: they wait for crafting,
+    // and they scrap for scrap themselves. Purple items also give Void residue.
+    struct Salvage { int scrap = 0; std::vector<std::pair<int, int>> mats; };
+
+    /// The material an item breaks into: its own `salvage = "..."`, else by type.
+    std::string salvageMat(const inv::ItemDef* d) const {
+        if (!d->salvage.empty()) return d->salvage;
+        if (d->origin == "CULTIST") return "material_void_residue";
+        switch (d->slot) {
+        case inv::Slot::Plating: case inv::Slot::Core: return "material_alloy";
+        case inv::Slot::Deflector: case inv::Slot::Rig: return "material_circuits";
+        default: break;
+        }
+        std::string kind;
+        if (m_lua) {
+            sol::optional<sol::table> row = (*m_lua)["items"][d->key];
+            if (row) { sol::optional<sol::table> w = (*row)["weapon"]; if (w) kind = (*w)["kind"].get_or(std::string()); }
+        }
+        if (kind.empty() || kind == "arc" || kind == "chain" || kind == "beam" || kind == "rail" || kind == "graviton")
+            return "material_circuits";   // the stock plasma and Rift are energy too
+        return "material_alloy";
+    }
+
+    Salvage salvageOf(const inv::Item& it, const inv::ItemDef* d) const {
+        Salvage s;
+        if (!d || !m_lua) return s;
+        if (d->slot == inv::Slot::Material) { s.scrap = std::max(1, d->value) * std::max(1, it.count); return s; }
+        sol::optional<sol::table> sv = (*m_lua)["inventory"]["salvage"];
+        const int t = std::clamp(static_cast<int>(it.tier), 0, 4);
+        static const int defScrap[5] = { 6, 12, 22, 40, 65 }, defMat[5] = { 1, 1, 2, 3, 4 };
+        s.scrap = sv ? (*sv)["scrap"][t + 1].get_or(defScrap[t]) : defScrap[t];
+        const int n = sv ? (*sv)["materials"][t + 1].get_or(defMat[t]) : defMat[t];
+        const std::string key = salvageMat(d);
+        const int mid = m_inv->cat->idOf(key);
+        if (mid >= 0 && n > 0) s.mats.push_back({ mid, n });
+        if (t >= 4 && key != "material_void_residue") {   // Void-touched (Purple)
+            const int vid = m_inv->cat->idOf("material_void_residue");
+            if (vid >= 0) s.mats.push_back({ vid, 1 });
+        }
+        return s;
+    }
+
+    void scrapAt(const inv::Loc& l) {
+        inv::Item* it = m_inv->at(l);
+        const inv::ItemDef* d = it ? m_inv->def(*it) : nullptr;
+        if (!d || !m_em) return;
+        const Salvage s = salvageOf(*it, d);
+        const std::string name = d->name;
+        m_inv->drop(l);
+        int extra = 0;
+        std::string got;
+        for (const auto& [mid, n] : s.mats) {
+            const inv::ItemDef* md = m_inv->cat->get(mid);
+            if (!md) continue;
+            if (m_inv->add(m_inv->cat->make(mid, 0, m_inv->rng, n))) got += "  +" + std::to_string(n) + " " + md->name;
+            else extra += n * std::max(1, md->value);   // no room: it goes to scrap
+        }
+        m_em->scrap += s.scrap + extra;
+        if (m_sel == l) m_sel = {};
+        m_hoverLoc = {};
+        say("SCRAPPED " + name + ":  +" + std::to_string(s.scrap + extra) + " SCRAP" + got, false);
+        sfx("salvage.break");
+    }
+
     std::string nameAt(const inv::Loc& l) const {
         const inv::Item* it = const_cast<inv::Inventory*>(m_inv)->at(l);
         const inv::ItemDef* d = it ? m_inv->def(*it) : nullptr;
@@ -1363,7 +1495,7 @@ private:
     }
 
     // ---- divide stack ----
-    R splitRect() const { return { DW * 0.5f - 230.f, DH * 0.5f - 100.f, 460.f, 200.f }; }
+    R splitRect() const { return { CW * 0.5f - 230.f, CH * 0.5f - 100.f, 460.f, 200.f }; }
     R splitTrack() const { const R r = splitRect(); return { r.x + 40.f, r.y + 96.f, r.w - 80.f, 10.f }; }
     R splitOk() const { const R r = splitRect(); return { r.x + r.w - 220.f, r.y + r.h - 48.f, 96.f, 32.f }; }
     R splitCancel() const { const R r = splitRect(); return { r.x + r.w - 112.f, r.y + r.h - 48.f, 96.f, 32.f }; }
@@ -1393,7 +1525,7 @@ private:
     }
 
     // ---- info window ----
-    R infoRect() const { return { DW * 0.5f - 540.f, DH * 0.5f - 300.f, 1080.f, 600.f }; }
+    R infoRect() const { return { CW * 0.5f - 540.f, CH * 0.5f - 300.f, 1080.f, 600.f }; }
     R infoClose() const { const R r = infoRect(); return { r.x + r.w - 52.f, r.y + 14.f, 38.f, 34.f }; }
 
     /// Selection ring (amber, pulsing), or a valid target for the pick / the drag.
@@ -1406,71 +1538,302 @@ private:
         else if (r.has(mouse()) && !anyPopup()) outline(T(), r.x - 2.f, r.y - 2.f, r.w + 4.f, r.h + 4.f, LINE_MID, 1.f);
     }
 
-    // ---- ITEM CARD ----
-    void drawCard() {
-        // The dragged / picked item, or else whatever is under the mouse.
-        const inv::Loc show = lookLoc();
-        const inv::Item* it = show.valid() ? m_inv->at(show) : nullptr;
+    // ========================================================================
+    // THE HOLOGRAPHIC CARD (7.0)
+    // ========================================================================
+    // Hold the mouse on an item (inventory.hover_delay, 1 s) and a card unfolds
+    // beside it: a line grows out from the item, the card opens up from that
+    // line, then its text flickers in. Big numbers first (DPS and per shot for
+    // a gun; the slot's two main stats for the rest), red / green against
+    // what's fitted, then the rolls and the full comparison. RMB's action menu
+    // opens the same way.
+
+    float hoverDelay() const { return m_lua ? (*m_lua)["inventory"]["hover_delay"].get_or(1.f) : 1.f; }
+
+    /// Something to show at `l`: a real item, or the stock gear in an empty slot.
+    bool showable(const inv::Loc& l) const {
+        const inv::Item* it = const_cast<inv::Inventory*>(m_inv)->at(l);
+        if (it && !it->empty()) return true;
+        return l.kind == inv::Loc::Fitted && m_inv->effectiveDef(l.idx) >= 0;
+    }
+
+    void tickHover(float dt) {
+        inv::Loc under;
+        const sf::Vector2f m = mouse();
+        const bool calm = interactive() && !anyPopup() && !m_dragging && !m_ui.leftDown()
+            && !sf::Mouse::isButtonPressed(sf::Mouse::Button::Right) && m.x >= 0.f && m.x <= CW;
+        if (calm) under = hit(m);
+        if (under.valid() && !showable(under)) under = {};
+        if (under != m_hoverLoc) { m_hoverLoc = under; m_hoverT = 0.f; }
+        else if (under.valid()) m_hoverT += dt;
+    }
+
+    /// The holographic frame: a line grows from the anchor side, the panel
+    /// opens up from it, a sweep runs down. Returns the content's fade (0..1).
+    float holoFrame(const R& r, float t, sf::Color edge, bool fromLeft) {
+        const float TL = 0.09f, TH = 0.13f;
+        const float wk = ease(t / TL), hk = ease((t - TL) / TH);
+        if (wk <= 0.f) return 0.f;
+        sf::RenderTarget& g = T();
+        const float w = std::max(2.f, r.w * wk);
+        const float x = fromLeft ? r.x : r.x + r.w - w;
+        const float h = std::max(2.f, r.h * hk);
+        const float y = r.y + (r.h - h) * 0.5f;
+        if (hk <= 0.f) {   // just the line
+            ui::fill(g, x, y - 1.f, w, 3.f, ui::alpha(edge, 0.95f));
+            ui::fill(g, fromLeft ? x + w - 6.f : x, y - 2.f, 6.f, 5.f, sf::Color(255, 255, 255, 230));
+            return 0.f;
+        }
+        ui::fill(g, x + 8.f, y + 10.f, w, h, sf::Color(0, 0, 0, 120));                 // shadow
+        ui::fill(g, x, y, w, h, sf::Color(5, 13, 19, 250));                            // glass
+        for (float sy = y + 2.f; sy < y + h; sy += 4.f) ui::fill(g, x, sy, w, 1.f, sf::Color(40, 245, 255, 9));   // scanlines
+        ui::fill(g, x, y, w, 24.f * hk, sf::Color(edge.r, edge.g, edge.b, 22));        // a glow along the top
+        outline(g, x, y, w, h, ui::alpha(edge, 0.85f), 1.f);
+        const float c = 14.f;                                                          // corner brackets
+        ui::fill(g, x - 2.f, y - 2.f, c, 2.f, edge); ui::fill(g, x - 2.f, y - 2.f, 2.f, c, edge);
+        ui::fill(g, x + w + 2.f - c, y - 2.f, c, 2.f, edge); ui::fill(g, x + w, y - 2.f, 2.f, c, edge);
+        ui::fill(g, x - 2.f, y + h, c, 2.f, edge); ui::fill(g, x - 2.f, y + h + 2.f - c, 2.f, c, edge);
+        ui::fill(g, x + w + 2.f - c, y + h, c, 2.f, edge); ui::fill(g, x + w, y + h + 2.f - c, 2.f, c, edge);
+        const float sweep = std::fmod((t - TL) * 1.6f, 1.f);                           // a sweep running down
+        ui::fill(g, x, y + h * sweep, w, 2.f, sf::Color(40, 245, 255, static_cast<std::uint8_t>(t < 0.6f ? 70 : 22)));
+        if (hk < 1.f) return 0.f;
+        float a = std::clamp((t - TL - TH) / 0.10f, 0.f, 1.f);
+        if (t < TL + TH + 0.16f) a *= (std::fmod(t * 37.f, 1.f) < 0.25f) ? 0.45f : 1.f;   // flicker in
+        return a;
+    }
+
+    void drawHolo() {
+        if (!m_hoverLoc.valid() || anyPopup() || m_dragging) return;
+        const float t = m_hoverT - hoverDelay();
+        if (t < 0.f) return;
+        const R cell = rectOf(m_hoverLoc);
+        const float H = holoBody(0.f, 0.f, false);
+        if (H <= 0.f) return;
+        bool fromLeft = true;
+        float x = cell.x + cell.w + 16.f;
+        if (x + HOLO_W > CW - 8.f) { x = cell.x - 16.f - HOLO_W; fromLeft = false; }
+        x = std::clamp(x, 8.f, CW - HOLO_W - 8.f);
+        const float y = std::clamp(cell.y - 12.f, 80.f, CH - H - 8.f);
+        const inv::Item* it = m_inv->at(m_hoverLoc);
+        const inv::ItemDef* d = (it && !it->empty()) ? m_inv->def(*it) : nullptr;
+        sf::Color edge = ui::CYAN;
+        if (d) edge = d->rakshari() ? sf::Color(210, 86, 43) : tierColor(*it, d);
+        if (edge.r + edge.g + edge.b < 200) edge = ui::CYAN;   // grey / stock: the terminal's cyan
+        const float a = holoFrame({ x, y, HOLO_W, H }, t, edge, fromLeft);
+        if (a <= 0.f) return;
+        m_fadeK = a;
+        holoBody(x, y, true);
+        m_fadeK = 1.f;
+    }
+
+    /// The card's content at (x0, y0). draw = false only measures. Returns its height.
+    float holoBody(float x0, float y0, bool draw) {
+        const inv::Loc l = m_hoverLoc;
+        const inv::Item* it = m_inv->at(l);
         inv::Item ghost;
         const inv::ItemDef* d = (it && !it->empty()) ? m_inv->def(*it) : nullptr;
-        bool stockGhost = false;
-        if (!d && show.kind == inv::Loc::Fitted) {
-            const int e = m_inv->effectiveDef(show.idx);
-            if (e >= 0) { ghost = inv::Item{ e, 255, 1 }; it = &ghost; d = m_inv->cat->get(e); stockGhost = true; }
+        bool stock = false;
+        if (!d && l.kind == inv::Loc::Fitted) {
+            const int e = m_inv->effectiveDef(l.idx);
+            if (e >= 0) { ghost = inv::Item{ e, 255, 1 }; it = &ghost; d = m_inv->cat->get(e); stock = true; }
         }
-        const R c{ 1330.f, 836.f, 560.f, 222.f };
-        const sf::Color frame = d ? (d->rakshari() ? sf::Color(210, 86, 43) : tierColor(*it, d)) : sf::Color(24, 34, 44);
-        box(c, PANEL, frame);
-        if (!d) {
-            itemSquare({ c.x + 18.f, c.y + 16.f, 84.f, 84.f }, inv::Item{}, nullptr, 0.76f);
-            txt("NOTHING SELECTED", c.x + 120.f, c.y + 16.f, 18, ui::TEXT);
-            txt("DRAG AN ITEM ONTO A SLOT - RMB FOR ACTIONS", c.x + 120.f, c.y + 46.f, 11, DIM);
-            return;
-        }
-        itemSquare({ c.x + 18.f, c.y + 16.f, 84.f, 84.f }, *it, d, 0.76f, stockGhost);
-        const float x = c.x + 120.f, w = c.w - 138.f;
-        txtFit(d->name, x, c.y + 14.f, 18, ui::TEXT, w);
-        char lb[40] = "";
-        if (d->slot != inv::Slot::Consumable) std::snprintf(lb, sizeof lb, " - LOAD %g", d->load);
-        txtFit(tierName(*it, d) + " - " + inv::slotName(d->slot) + lb, x, c.y + 42.f, 12, tierText(*it, d), w);
-        ui::fill(T(), x, c.y + 64.f, w, 1.f, LINE_MID);
-        float y = c.y + 72.f;
+        if (!d) return 0.f;
+        const bool gear = d->slot != inv::Slot::Consumable && d->slot != inv::Slot::Material;
+        const float px = x0 + 18.f, pw = HOLO_W - 36.f;
+        float y = y0 + 16.f;
 
-        if (d->slot == inv::Slot::Consumable) {
-            y = wrap(d->line, x, y, w, 12, GOOD, 2);
-            txt("CARRIED " + std::to_string(m_inv->countOf(it->def)), x, y + 2.f, 12, LABEL);
+        // ---- head ----
+        if (draw) {
+            if (m_fadeK > 0.5f) itemSquare({ px, y, 64.f, 64.f }, *it, d, 0.8f, stock);
+            txtFit(d->name, px + 80.f, y + 2.f, 17, ui::TEXT, pw - 80.f);
+            std::string sub = tierName(*it, d), third = d->origin == "STOCK" ? std::string("STOCK GEAR") : d->origin;
+            if (gear) { char lb[24]; std::snprintf(lb, sizeof lb, " - LOAD %g", d->load); sub += std::string(" - ") + inv::slotName(d->slot) + lb; }
+            else if (d->slot == inv::Slot::Material) { sub += " - FOR CRAFTING"; third = "STACKS TO " + std::to_string(d->maxStack) + " IN THE HOLD"; }
+            else { sub += " - BELT KEYS 1-8"; third = "STACKS TO " + std::to_string(d->maxStack); }
+            txtFit(sub, px + 80.f, y + 28.f, 11, tierText(*it, d), pw - 80.f, 9);
+            txtFit(third, px + 80.f, y + 46.f, 10, DIM, pw - 80.f, 8);
         }
-        else {
-            // left: its rolls; right: what fitting it changes
-            const float half = w * 0.5f - 8.f;
-            float yl = y;
-            if (it->nRolls == 0) yl = wrap(d->line, x, yl, half, 11, GOOD, 3);
-            for (int i = 0; i < it->nRolls && i < 5; ++i) {
-                const inv::Roll& ro = it->rolls[i];
-                txtFit(inv::statInfo(ro.stat).name, x, yl, 11, ro.bonus ? sf::Color(236, 196, 90) : LABEL, half - 60.f);
-                txtR(inv::fmtRoll(ro.stat, ro.value), x + half, yl, 11, ro.value < 0.f ? BAD : GOOD);
-                yl += 17.f;
-            }
-            if (it->nRolls > 5) txt("+" + std::to_string(it->nRolls - 5) + " MORE (INFO)", x, yl, 10, DIM);
-            if (!stockGhost) {
-                const float xr = x + half + 16.f;
-                const std::vector<Delta> dl = compareFor(show);
-                float yr = y;
-                txt(show.kind == inv::Loc::Fitted ? "TAKING IT OFF" : "FITTING IT", xr, yr, 10, ui::AMBER);
-                yr += 16.f;
-                if (dl.empty()) txt("NO CHANGE", xr, yr, 11, DIM);
-                for (size_t i = 0; i < dl.size() && i < 5; ++i) {
-                    txtFit(dl[i].name, xr, yr, 11, LABEL, half - 70.f);
-                    txtR(dl[i].to, xr + half - 8.f, yr, 11, dl[i].better ? GOOD : BAD);
-                    yr += 17.f;
+        y += 76.f;
+        if (draw) ui::fill(T(), px, y, pw, 1.f, fade(LINE_MID));
+        y += 12.f;
+
+        // ---- big numbers ----
+        if (gear) {
+            const std::vector<Big> big = bigFor(l, stock);
+            if (!big.empty()) {
+                const float cw = pw / static_cast<float>(big.size());
+                bool anyDelta = false;
+                for (size_t i = 0; i < big.size(); ++i) {
+                    const float bx = px + cw * i;
+                    if (draw) {
+                        txt(big[i].label, bx, y, 10, DIM);
+                        txt(big[i].value, bx, y + 14.f, 30, i == 0 ? ui::TEXT : LABEL);
+                        if (big[i].hasDelta) txt(big[i].delta, bx, y + 52.f, 12, big[i].better ? GOOD : BAD);
+                    }
+                    anyDelta = anyDelta || big[i].hasDelta;
                 }
+                y += anyDelta ? 72.f : 54.f;
+                if (anyDelta && draw) txtR(l.kind == inv::Loc::Fitted ? "VS AN EMPTY SLOT" : "VS FITTED", px + pw, y - 20.f, 9, DEAD);
             }
         }
-        std::string hint;
-        if (stockGhost) hint = "STOCK GEAR - FIT SOMETHING FROM THE HOLD TO REPLACE IT";
-        else if (show.kind == inv::Loc::Fitted && m_locked) hint = "FITTING LOCKED - IN COMBAT";
-        else hint = "DRAG TO A SLOT - [LMB] TWICE QUICK FIT - [RMB] ACTIONS / INFO";
-        txtFit(hint, x, c.y + c.h - 22.f, 10, m_locked && show.kind == inv::Loc::Fitted ? sf::Color(255, 120, 90) : DEAD, w, 9);
+
+        // ---- the line ----
+        y = wrap(d->desc.empty() || gear ? d->line : d->desc, px, y, pw, 11, gear ? GOOD : LABEL, 3, draw) + 2.f;
+        if (d->slot == inv::Slot::Consumable) {
+            if (draw) txt("CARRIED " + std::to_string(m_inv->countOf(it->def)), px, y, 11, LABEL);
+            y += 20.f;
+        }
+        else if (d->slot == inv::Slot::Material) {
+            char b[64]; std::snprintf(b, sizeof b, "SCRAPS FOR %d EACH - CARRIED %d", std::max(1, d->value), m_inv->countOf(it->def));
+            if (draw) txt(b, px, y, 11, MAT_T);
+            y += 20.f;
+        }
+
+        // ---- rolls ----
+        if (gear && it->nRolls > 0) {
+            y += 4.f;
+            if (draw) { txt("ROLLS", px, y, 10, ui::CYAN); ui::fill(T(), px, y + 15.f, pw, 1.f, fade(LINE_LOW)); }
+            y += 20.f;
+            const int shown = std::min(static_cast<int>(it->nRolls), 6);
+            for (int i = 0; i < shown; ++i) {
+                const inv::Roll& ro = it->rolls[i];
+                if (draw) {
+                    txtFit(inv::statInfo(ro.stat).name, px, y, 11, ro.bonus ? sf::Color(236, 196, 90) : LABEL, pw - 90.f);
+                    txtR(inv::fmtRoll(ro.stat, ro.value), px + pw, y, 11, ro.value < 0.f ? BAD : GOOD);
+                }
+                y += 17.f;
+            }
+            if (it->nRolls > shown) { if (draw) txt("+" + std::to_string(it->nRolls - shown) + " MORE - RMB > INFO", px, y, 9, DIM); y += 15.f; }
+        }
+
+        // ---- the comparison ----
+        if (gear && !stock) {
+            const std::vector<Delta> dl = compareFor(l);
+            y += 6.f;
+            if (draw) {
+                txt(l.kind == inv::Loc::Fitted ? "IF YOU TAKE IT OFF" : "IF YOU FIT IT", px, y, 10, ui::AMBER);
+                ui::fill(T(), px, y + 15.f, pw, 1.f, fade(sf::Color(74, 58, 0)));
+            }
+            y += 20.f;
+            if (dl.empty()) { if (draw) txt("NO CHANGE", px, y, 11, DIM); y += 17.f; }
+            for (size_t i = 0; i < dl.size() && i < 6; ++i) {
+                if (draw) {
+                    txtFit(dl[i].name, px, y, 11, LABEL, pw - 170.f);
+                    txtR(dl[i].from, px + pw - 92.f, y, 11, DIM);
+                    txt(">", px + pw - 84.f, y, 11, DEAD);
+                    txtR(dl[i].to, px + pw, y, 11, dl[i].better ? GOOD : BAD);
+                }
+                y += 17.f;
+            }
+        }
+
+        // ---- foot ----
+        y += 6.f;
+        if (draw) {
+            std::string hint = "[RMB] ACTIONS   [DRAG] MOVE";
+            if (stock) hint = "STOCK GEAR - FIT SOMETHING TO REPLACE IT";
+            else if (l.kind == inv::Loc::Fitted && m_locked) hint = "FITTING LOCKED - IN COMBAT";
+            txtFit(hint, px, y, 9, l.kind == inv::Loc::Fitted && m_locked ? sf::Color(255, 120, 90) : DEAD, pw, 8);
+        }
+        y += 22.f;
+        return y - y0;
+    }
+
+    // ---- big numbers ----
+    struct Big { std::string label, value, delta; bool hasDelta = false, better = true; };
+
+    static const inv::StatLine* lineOf(const std::vector<inv::StatLine>& v, const char* sec, int nth) {
+        int n = 0;
+        for (const auto& s : v) if (std::string(s.section) == sec && n++ == nth) return &s;
+        return nullptr;
+    }
+    static const inv::StatLine* lineNamed(const std::vector<inv::StatLine>& v, const char* sec, const char* name) {
+        for (const auto& s : v) if (std::string(s.section) == sec && std::string(s.name) == name) return &s;
+        return nullptr;
+    }
+
+    /// The item's main numbers as the ship would fly them, and the change.
+    /// Not fitted: with it fitted vs now. Fitted: with it vs without it.
+    std::vector<Big> bigFor(const inv::Loc& l, bool stock) const {
+        std::vector<Big> out;
+        if (!m_lua) return out;
+        const int defId = stock ? m_inv->effectiveDef(l.idx) : (m_inv->at(l) ? m_inv->at(l)->def : -1);
+        const inv::ItemDef* d = m_inv->cat->get(defId);
+        if (!d) return out;
+        inv::Inventory with = *m_inv, without = *m_inv;
+        const bool fitted = l.kind == inv::Loc::Fitted;
+        if (fitted && (l.idx == inv::FIT_PRIMARY_A || l.idx == inv::FIT_PRIMARY_B)) {
+            with.activePrimary = without.activePrimary = (l.idx == inv::FIT_PRIMARY_B ? 1 : 0);
+        }
+        bool delta = !stock;
+        if (fitted && !stock) {
+            const inv::Loc to = without.quickFitTarget(l);
+            if (!(to.valid() && without.move(l, to))) without.drop(l);
+        }
+        else if (!fitted) {
+            const inv::Loc to = with.quickFitTarget(l);
+            if (!(to.valid() && with.move(l, to))) delta = false;
+        }
+        const auto A = statsFor(with), B = statsFor(without);
+        const auto fmt0 = [](float v) { char b[24]; std::snprintf(b, sizeof b, v < 10.f ? "%.1f" : "%.0f", v); return std::string(b); };
+        const auto push = [&](const char* label, float a, float b, bool higher, const inv::StatLine* fmtl) {
+            Big g;
+            g.label = label;
+            g.value = fmtl ? inv::fmtLine(*fmtl, a) : fmt0(a);
+            const float dd = a - b;
+            g.hasDelta = delta && std::fabs(dd) > 0.005f * std::max(1.f, std::fabs(b));
+            if (g.hasDelta) {
+                if (fmtl) g.delta = inv::fmtDelta(*fmtl, dd);
+                else { char q[24]; std::snprintf(q, sizeof q, std::fabs(dd) < 10.f ? "%+.1f" : "%+.0f", dd); g.delta = q; }
+                g.better = (dd > 0.f) == higher;
+            }
+            out.push_back(g);
+        };
+        switch (d->slot) {
+        case inv::Slot::Primary: {
+            const inv::StatLine *da = lineOf(A, "PRIMARY", 0), *ia = lineOf(A, "PRIMARY", 1);
+            const inv::StatLine *db = lineOf(B, "PRIMARY", 0), *ib = lineOf(B, "PRIMARY", 1);
+            if (!da || !ia || !db || !ib) break;
+            const bool heldA = std::string(da->name) == "DAMAGE / S", heldB = std::string(db->name) == "DAMAGE / S";
+            const auto dps = [](float dmg, float iv, bool held) { return held ? dmg : dmg / std::max(0.01f, iv); };
+            const auto shot = [](float dmg, float iv, bool held) { return held ? dmg * iv : dmg; };
+            push("DPS", dps(da->value, ia->value, heldA), dps(db->value, ib->value, heldB), true, nullptr);
+            push(heldA ? "PER TICK" : "PER SHOT", shot(da->value, ia->value, heldA), shot(db->value, ib->value, heldB), true, nullptr);
+            break;
+        }
+        case inv::Slot::Heavy: {
+            const inv::StatLine *a1 = lineNamed(A, "HEAVY", "DAMAGE"), *b1 = lineNamed(B, "HEAVY", "DAMAGE");
+            const inv::StatLine *a2 = lineNamed(A, "HEAVY", "COOLDOWN"), *b2 = lineNamed(B, "HEAVY", "COOLDOWN");
+            if (a1 && b1) push("DAMAGE", a1->value, b1->value, true, a1);
+            if (a2 && b2) push("COOLDOWN", a2->value, b2->value, false, a2);
+            break;
+        }
+        case inv::Slot::Plating: case inv::Slot::Deflector: case inv::Slot::Core: {
+            const char* sec[2]; const char* nm[2]; const char* lab[2];
+            if (d->slot == inv::Slot::Plating) { sec[0] = sec[1] = "HULL & SHIELD"; nm[0] = "MAX HULL"; nm[1] = "RESISTANCE"; lab[0] = "MAX HULL"; lab[1] = "RESIST"; }
+            else if (d->slot == inv::Slot::Deflector) { sec[0] = sec[1] = "HULL & SHIELD"; nm[0] = "SHIELD"; nm[1] = "SHIELD REGEN"; lab[0] = "SHIELD"; lab[1] = "REGEN"; }
+            else { sec[0] = "ENERGY"; nm[0] = "POOL"; lab[0] = "ENERGY"; sec[1] = "FLIGHT & DEFENCE"; nm[1] = "THRUST"; lab[1] = "THRUST"; }
+            for (int i = 0; i < 2; ++i) {
+                const inv::StatLine *a = lineNamed(A, sec[i], nm[i]), *b = lineNamed(B, sec[i], nm[i]);
+                if (a && b) push(lab[i], a->value, b->value, a->higherBetter, a);
+            }
+            break;
+        }
+        default: {   // rigs: the two biggest changes it makes
+            std::vector<std::pair<float, size_t>> rel;
+            for (size_t i = 0; i < A.size() && i < B.size(); ++i) {
+                const float dd = std::fabs(A[i].value - B[i].value);
+                if (dd > 0.005f * std::max(1.f, std::fabs(B[i].value))) rel.push_back({ dd / std::max(0.01f, std::fabs(B[i].value)), i });
+            }
+            std::sort(rel.begin(), rel.end(), [](const auto& p, const auto& q) { return p.first > q.first; });
+            for (size_t k = 0; k < rel.size() && k < 2; ++k) {
+                const size_t i = rel[k].second;
+                push(A[i].name, A[i].value, B[i].value, A[i].higherBetter, &A[i]);
+            }
+            break;
+        }
+        }
+        return out;
     }
 
     void drawStats(float x, float y, float w) {
@@ -1529,39 +1892,45 @@ private:
     // the centre line, then each part of the layout is revealed in turn (a
     // cover over it fades, a scan line sweeps down). Closing folds it back.
 
-    static constexpr float INSET = 0.05f;        ///< of each side of the letterbox
-    static constexpr float OPEN_LINE = 0.07f, OPEN_UNFOLD = 0.24f, CLOSE_TIME = 0.26f;
+    // 7.0: the window slides up from the bottom of the screen and back down.
+    // The canvas view spans the window AND the margins either side, where the
+    // panels and their tabs live; the window moves aside for an open panel.
+    static constexpr float OPEN_TIME = 0.30f, CLOSE_TIME = 0.26f;
 
     static float ease(float x) { x = std::clamp(x, 0.f, 1.f); return x * x * (3.f - 2.f * x); }
+    static float easeOut(float x) { x = std::clamp(x, 0.f, 1.f); const float i = 1.f - x; return 1.f - i * i * i; }
 
-    /// How far the window has unfolded (0 = a line, 1 = open).
-    float unfold() const {
-        if (m_closing) return 1.f - ease((m_closeT - 0.09f) / 0.15f);
-        return ease((m_animT - OPEN_LINE) / OPEN_UNFOLD);
+    /// 0 = below the screen, 1 = in place.
+    float slide() const {
+        if (m_closing) { const float x = std::clamp(m_closeT / (CLOSE_TIME - 0.02f), 0.f, 1.f); return 1.f - x * x * x; }
+        return easeOut(m_animT / OPEN_TIME);
     }
     /// Reveal of one part of the layout: starts at `t0` after opening, takes `dur`.
     float rev(float t0, float dur = 0.16f) const {
-        if (m_closing) return 1.f - ease(m_closeT / 0.1f);
+        if (m_closing) return 1.f;
         return ease((m_animT - t0) / dur);
     }
-    bool interactive() const { return !m_closing && m_animT > 0.42f; }
+    bool interactive() const { return !m_closing && m_animT > OPEN_TIME; }
 
-    /// The window's view: the design canvas squeezed into the inset, and
-    /// clipped to a band round the centre line while it unfolds.
-    sf::View windowView(float openY) const {
-        const sf::FloatRect lb = m_ui.letterbox();
-        const float ix = lb.size.x * INSET, iy = lb.size.y * INSET;
-        const sf::FloatRect vp({ lb.position.x + ix, lb.position.y + iy }, { lb.size.x - 2.f * ix, lb.size.y - 2.f * iy });
-        const float h = std::max(0.004f, openY);
-        sf::View v(sf::FloatRect({ 0.f, DH * 0.5f * (1.f - h) }, { DW, DH * h }));
-        v.setViewport(sf::FloatRect({ vp.position.x, vp.position.y + vp.size.y * 0.5f * (1.f - h) }, { vp.size.x, vp.size.y * h }));
-        return v;
+    /// The window on the screen (design units).
+    R windowRect() const {
+        const float w = CW * SCALE, h = CH * SCALE;
+        const float shift = PW * SCALE * 0.5f;
+        const float x = (DW - w) * 0.5f + m_shiftT * shift;
+        const float y0 = (DH - h) * 0.5f;
+        const float y = y0 + (1.f - slide()) * (DH - y0 + 30.f);
+        return { x, y, w, h };
     }
-    /// The window's outline in the plain design view (for the frame).
-    R windowFrame(float openY) const {
-        const float x = DW * INSET, y = DH * INSET, w = DW * (1.f - 2.f * INSET), h = DH * (1.f - 2.f * INSET);
-        const float hh = std::max(2.f, h * openY);
-        return { x, y + (h - hh) * 0.5f, w, hh };
+    /// Canvas units -> the screen: the window plus a panel's width each side.
+    sf::View canvasView() const {
+        const float M = PW + TABW;
+        const R f = windowRect();
+        const sf::FloatRect lb = m_ui.letterbox();
+        const float x0 = f.x - M * SCALE, w = (CW + 2.f * M) * SCALE;
+        sf::View v(sf::FloatRect({ -M, 0.f }, { CW + 2.f * M, CH }));
+        v.setViewport(sf::FloatRect({ lb.position.x + x0 / DW * lb.size.x, lb.position.y + f.y / DH * lb.size.y },
+            { w / DW * lb.size.x, f.h / DH * lb.size.y }));
+        return v;
     }
     sf::Vector2f mouse() const { return m_mouse; }
 
@@ -1572,15 +1941,9 @@ private:
         if (e > 0.02f) ui::fill(T(), r.x, r.y + r.h * e - 1.f, r.w, 2.f, ui::alpha(ui::CYAN, 0.5f * (1.f - e)));
     }
 
-    void drawFrame(float openY) {
+    void drawFrame(float o) {
         sf::RenderTarget& t = T();
-        const R f = windowFrame(openY);
-        const float lineIn = m_closing ? 1.f : ease(m_animT / OPEN_LINE);
-        if (openY < 0.02f) {   // the line across, growing from the middle
-            const float w = f.w * lineIn;
-            ui::fill(t, DW * 0.5f - w * 0.5f, f.y + f.h * 0.5f - 1.f, w, 3.f, ui::CYAN);
-            return;
-        }
+        const R f = windowRect();
         outline(t, f.x - 1.f, f.y - 1.f, f.w + 2.f, f.h + 2.f, LINE_MID, 1.f);
         const float c = 22.f;
         const sf::Color k = ui::CYAN;
@@ -1588,33 +1951,28 @@ private:
         ui::fill(t, f.x + f.w + 3.f - c, f.y - 3.f, c, 3.f, k); ui::fill(t, f.x + f.w, f.y - 3.f, 3.f, c, k);
         ui::fill(t, f.x - 3.f, f.y + f.h, c, 3.f, k); ui::fill(t, f.x - 3.f, f.y + f.h + 3.f - c, 3.f, c, k);
         ui::fill(t, f.x + f.w + 3.f - c, f.y + f.h, c, 3.f, k); ui::fill(t, f.x + f.w, f.y + f.h + 3.f - c, 3.f, c, k);
-        if (openY < 0.999f) {   // the unfolding edges glow
-            ui::fill(t, f.x, f.y - 1.f, f.w, 2.f, ui::alpha(ui::CYAN, 0.8f));
-            ui::fill(t, f.x, f.y + f.h - 1.f, f.w, 2.f, ui::alpha(ui::CYAN, 0.8f));
-        }
+        if (o < 0.999f) ui::fill(t, f.x, f.y - 1.f, f.w, 2.f, ui::alpha(ui::CYAN, 0.9f));   // the leading edge glows
     }
 
     void drawScreen() {
         sf::RenderTarget& t = T();
         // ---- the window's own ground: near-opaque panel + grid + slow scanline ----
-        ui::fill(t, 0.f, 0.f, DW, DH, sf::Color(BG.r, BG.g, BG.b, 232));   // the frozen game shows faintly
-        for (float gx = 0.f; gx < DW; gx += 48.f) ui::fill(t, gx, 0.f, 1.f, DH, GRID);
-        for (float gy = 0.f; gy < DH; gy += 48.f) ui::fill(t, 0.f, gy, DW, 1.f, GRID);
-        const float scan = std::fmod(m_time * 90.f, DH + 200.f) - 100.f;
-        ui::fill(t, 0.f, scan, DW, 2.f, sf::Color(40, 245, 255, 10));
+        ui::fill(t, 0.f, 0.f, CW, CH, BG);   // solid: it hides the closed panels
+        for (float gx = 0.f; gx < CW; gx += 48.f) ui::fill(t, gx, 0.f, 1.f, CH, GRID);
+        for (float gy = 0.f; gy < CH; gy += 48.f) ui::fill(t, 0.f, gy, CW, 1.f, GRID);
+        const float scan = std::fmod(m_time * 90.f, CH + 200.f) - 100.f;
+        ui::fill(t, 0.f, scan, CW, 2.f, sf::Color(40, 245, 255, 10));
 
-        drawShip();            cover({ 380.f, 120.f, 1060.f, 620.f }, rev(0.26f, 0.22f));
+        drawShip();            cover({ 300.f, 120.f, 1000.f, 620.f }, rev(0.20f, 0.22f));
         drawHanging();
         drawRigs();
-        drawLoad();            cover({ 460.f, 730.f, 840.f, 104.f }, rev(0.44f));
-        drawCargo();           cover({ 90.f, 840.f, 640.f, 170.f }, rev(0.46f));
-        drawBelt();            cover({ 760.f, 860.f, 530.f, 100.f }, rev(0.50f));
-        drawCard();            cover({ 1326.f, 832.f, 568.f, 230.f }, rev(0.52f));
-        drawTopBar();          cover({ 0.f, 0.f, DW, 72.f }, rev(0.22f));
-        drawStatusStrip();     cover({ 40.f, 88.f, 520.f, 110.f }, rev(0.30f));
-        drawLeftPanel();
-        drawRightPanel();
+        drawLoad();            cover({ 430.f, 730.f, 840.f, 104.f }, rev(0.34f));
+        drawCargo();           cover({ CARGO_X - 6.f, 840.f, 640.f, 170.f }, rev(0.36f));
+        drawBelt();            cover({ BELT_X - 8.f, 860.f, 530.f, 100.f }, rev(0.40f));
+        drawTopBar();          cover({ 0.f, 0.f, CW, 72.f }, rev(0.16f));
+        drawStatusStrip();     cover({ 40.f, 88.f, 520.f, 110.f }, rev(0.24f));
         drawDrag();
+        drawHolo();
         drawMenu();
         drawSplit();
         drawInfo();
@@ -1662,29 +2020,29 @@ private:
                     return { m_hang[h].box.x + 12.f, m_hang[h].box.y + 12.f, 56.f, 56.f };
             }
         }
-        return { DW * 0.5f, DH * 0.5f, 1.f, 1.f };
+        return { CW * 0.5f, CH * 0.5f, 1.f, 1.f };
     }
 
     void drawMenu() {
         if (!m_menuOpen) return;
         const R r = menuRect();
-        const float e = ease(m_menuT / 0.12f);
-        const R rr{ r.x, r.y, r.w, r.h * e };
-        ui::fill(T(), rr.x + 6.f, rr.y + 6.f, rr.w, rr.h, sf::Color(0, 0, 0, 140));
-        box(rr, sf::Color(8, 12, 18, 250), ui::CYAN);
-        if (e < 0.95f) return;
+        const float a = holoFrame(r, m_menuT * 1.4f, ui::CYAN, true);   // 7.0: the same unfold as the card, a bit quicker
+        if (a <= 0.f) return;
+        m_fadeK = a;
         txtFit(nameAt(m_menuLoc), r.x + 14.f, r.y + 9.f, 13, ui::TEXT, r.w - 28.f);
-        ui::fill(T(), r.x + 8.f, r.y + 32.f, r.w - 16.f, 1.f, LINE_MID);
+        ui::fill(T(), r.x + 8.f, r.y + 32.f, r.w - 16.f, 1.f, fade(LINE_MID));
         const sf::Vector2f m = mouse();
         for (int i = 0; i < static_cast<int>(m_menuOpts.size()); ++i) {
             const R row = menuRow(i);
             const MenuOpt& o = m_menuOpts[i];
             const bool hot = row.has(m);
             if (hot && o.enabled) ui::fill(T(), row.x, row.y, row.w, row.h, o.act == A_DROP ? sf::Color(90, 20, 16) : sf::Color(12, 60, 70));
-            const sf::Color c = !o.enabled ? DEAD : (o.act == A_DROP ? sf::Color(255, 110, 90) : (hot ? ui::CYAN : ui::TEXT));
+            const sf::Color c = !o.enabled ? DEAD : (o.act == A_DROP ? sf::Color(255, 110, 90)
+                : o.act == A_SCRAP ? (hot ? ui::AMBER : MAT_T) : (hot ? ui::CYAN : ui::TEXT));
             txt(o.label, row.x + 12.f, row.y + 7.f, 13, c);
             if (!o.enabled) txtR(o.why, row.x + row.w - 10.f, row.y + 9.f, 10, DEAD);
         }
+        m_fadeK = 1.f;
     }
 
     void drawSplit() {
@@ -1692,7 +2050,7 @@ private:
         const inv::Item* it = m_inv->at(m_splitLoc);
         const inv::ItemDef* d = it ? m_inv->def(*it) : nullptr;
         if (!d) return;
-        ui::fill(T(), 0.f, 0.f, DW, DH, sf::Color(2, 3, 5, 150));
+        ui::fill(T(), 0.f, 0.f, CW, CH, sf::Color(2, 3, 5, 150));
         const R r = splitRect();
         box(r, sf::Color(8, 12, 18, 252), ui::AMBER, 2.f);
         inv::Icons::get().draw(T(), d->icon, r.x + 20.f, r.y + 16.f, 48.f);
@@ -1729,7 +2087,7 @@ private:
         }
         if (!d) { m_infoOpen = false; return; }
         const float e = ease(m_infoT / 0.18f);
-        ui::fill(T(), 0.f, 0.f, DW, DH, sf::Color(2, 3, 5, static_cast<std::uint8_t>(170 * e)));
+        ui::fill(T(), 0.f, 0.f, CW, CH, sf::Color(2, 3, 5, static_cast<std::uint8_t>(170 * e)));
         const R full = infoRect();
         const R r{ full.x, full.y + full.h * 0.5f * (1.f - e), full.w, full.h * e };
         const sf::Color edge = d->rakshari() ? sf::Color(210, 86, 43) : tierColor(*it, d);
@@ -1803,22 +2161,22 @@ private:
     }
 
     /// Word-wrap upper-case text; returns the y after it.
-    float wrap(const std::string& s, float x, float y, float w, unsigned size, sf::Color c, int maxLines) {
+    float wrap(const std::string& s, float x, float y, float w, unsigned size, sf::Color c, int maxLines, bool draw = true) {
         std::string cur, word;
         int lines = 0;
         for (size_t i = 0; i <= s.size(); ++i) {
             if (i == s.size() || s[i] == ' ') {
                 const std::string test = cur.empty() ? word : cur + " " + word;
                 if (tw(test, size) > w && !cur.empty()) {
-                    if (lines < maxLines) txt(cur, x, y, size, c);
-                    ++lines; y += size + 7.f; cur = word;
+                    if (lines < maxLines) { if (draw) txt(cur, x, y, size, c); y += size + 7.f; }
+                    ++lines; cur = word;
                 }
                 else cur = test;
                 word.clear();
             }
             else word += static_cast<char>(std::toupper(static_cast<unsigned char>(s[i])));
         }
-        if (!cur.empty() && lines < maxLines) { txt(cur, x, y, size, c); y += size + 7.f; }
+        if (!cur.empty() && lines < maxLines) { if (draw) txt(cur, x, y, size, c); y += size + 7.f; }
         return y;
     }
 
@@ -1914,6 +2272,7 @@ private:
         b.interval = w["interval"].get_or(0.2f) * (kit ? kit->fireIntervalScale : 1.f) / s2;
         b.boltSpeed = kind == "chain" ? 0.f : w["speed"].get_or(800.f) * s2;
         b.range = kind == "chain" ? w["range"].get_or(400.f) * s2 : b.boltSpeed * w["life"].get_or(1.f);
+        if (kind == "bullet" || kind == "pellets") b.range = 1e6f;   // 7.2: ballistic, endless
         b.shotEnergy = w["energy"].get_or(3.f) * (kit ? kit->shotEnergyScale : 1.f);
     }
 
@@ -2027,6 +2386,10 @@ private:
     // window
     sf::Vector2f m_mouse{};
     float m_animT = 0.f, m_closeT = 0.f;
+    float m_shiftT = 0.f;          ///< -1..1: the window moved aside for a panel (7.0)
+    inv::Loc m_hoverLoc;           ///< the holographic card's item (7.0)
+    float m_hoverT = 0.f;
+    float m_fadeK = 1.f;           ///< text fade while a holo frame opens
     bool  m_closing = false;
     float m_loadShown = 0.f;
 

@@ -326,6 +326,10 @@ struct PlayerComponent {
     float fxDmgMul = 1.f, fxTakenMul = 1.f, fxFireRateMul = 1.f, fxThrustMul = 1.f;
     float fxHeatMul = 1.f, fxPoiseMul = 1.f, fxRegenMul = 1.f, fxScrapMul = 1.f;
     float hoard = 0.f;               // Static Hoard: energy banked past full
+    float primarySpent = 0.f;        // 6.9: energy the Primary spent since InputSystem last looked
+    float primarySpendRate = 0.f;    // 6.9: smoothed Primary spend, energy/s (caps regen while firing)
+    float heavyTurnK = 1.f;          // 7.2: a hull swung on the Grapple drags the turn (ArmsSystem sets it)
+    float heavyChargeU = -1.f;       // 7.3: the Heavy's charge 0..1 this frame (-1 = not charging); the HUD reads and clears it
     bool  lastBreathUsed = false;    // Last Breath Relay: once per sector (a new ship each sector)
     float rage = 0.f;                // Bloodrage Inhibitor, 0..100
     float grudgeHeld = 0.f;          // Grudge Engine: damage held right now (HUD)
@@ -446,6 +450,10 @@ struct BulletComponent {
     // stays its range, the wedge is drawn to it.
     uint8_t molten = 0;
     uint8_t scrap = 0;
+    // endless (7.2): a ballistic player round (autocannon, slug, flak,
+    // scrapcannon, Gutter Flak). No range and no fade: it flies until it has
+    // left the screen (plus a margin), like a Rakshari bolt.
+    uint8_t endless = 0;
     float   life0 = 0.f;                // the lifetime it was fired with
     float   age = 0.f;
     // A looted Primary's round (ArmsSystem, 6.5): stays bright and fades only
@@ -1007,6 +1015,15 @@ struct EnemyComponent {
     AlertIcon alertIcon = AlertIcon::None;
     float alertIconTimer = 0.f;
     float alertIconDuration = 0.f;
+
+    // ---- Hurled (7.2): thrown by the player's Grapple or Graviton ----
+    // While > 0 this hull is the player's projectile: what it slams into
+    // takes damage by its speed (DamageSystem). ArmsSystem keeps hurlSpeed
+    // (last frame's, i.e. before the impact) and counts hurled down.
+    float    hurled = 0.f;
+    float    hurlSpeed = 0.f;
+    uint32_t hurlLast = 0;              // the last thing it hit (no double hits per contact)
+    float    panic = 0.f;               // >0: held by the Graviton, thrashing to get free
 
     // ---- Stagger / knockdown (mirrors the player's version) ----
     float staggerTimer = 0.f;

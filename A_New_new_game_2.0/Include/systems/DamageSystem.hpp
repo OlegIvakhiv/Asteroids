@@ -188,6 +188,14 @@ public:
         m_em->poisePerKnockback = vcfg("poise_per_knockback", 0.1f);
         m_em->poiseAbsorbShove = vcfg("poise_absorb_shove", 0.30f);
 
+        // 7.2: tumbles other systems asked for (Graviton pulse).
+        for (const auto& r : m_em->staggerReqs) {
+            const size_t j = m_em->getEntityIndex(r.id);
+            if (j != (size_t)-1 && j < m_em->enemies.size() && m_em->healths[j].currentHp > 0.f)
+                staggerEnemy(j, r.dir, r.speed, r.severity);
+        }
+        m_em->staggerReqs.clear();
+
         // Class feel for this frame: armour, shoulder bash, ramming.
         m_feel = ship::classFeelFor(*m_lua, m_em->players[playerIdx].kit);
         m_gear = m_em->players[playerIdx].gear;   // 6.4: fitted gear
@@ -252,6 +260,14 @@ public:
                 }
                 if (done) continue;
             }
+
+            // ================================================================
+            // 2a-pre0b. A HURLED HULL (7.2: Grapple / Graviton throw)
+            // ================================================================
+            // A Wardog swung on the chain or flung from the Graviton is the
+            // player's projectile: what it slams into takes damage by its
+            // speed, and so does it. Never the player.
+            if (hurledHit(udA, typeA, udB, typeB)) continue;
 
             // ================================================================
             // 2a-pre1. FERAL RAM vs a SHIP (death-chaos)
@@ -710,6 +726,7 @@ public:
                     float hullDamage = isRock ? rockCfg(tier, "damage", 15.f) : 15.f;
                     if (ramming && tier == 1) hullDamage *= m_feel.ramMediumTaken;
                     if (isRock) m_em->sfx("rock.hit.hull", m_em->transforms[playerIdx].position);
+                    if (otherIdx != (size_t)-1) m_em->hitFrom(m_em->transforms[otherIdx].position);
                     m_em->damagePlayer(playerIdx, hullDamage);
                     m_em->healths[playerIdx].invulTimer = 1.0f;
 
@@ -763,6 +780,7 @@ public:
                         sf::Vector2f hitVel = m_em->transforms[bulletIdx].velocity;
 
                         if (hitType == BodyType::Player && m_em->healths[playerIdx].invulTimer <= 0) {
+                            m_em->hitFrom(hitPos - hitVel * 0.02f);
                             m_em->damagePlayer(playerIdx, blt.damage);
                             // Chip: wears poise down, can never break it alone.
                             m_em->chipPoise(playerIdx, blt.damage * blt.poiseMult
@@ -1048,7 +1066,7 @@ public:
                             float dist = std::sqrt(ddx * ddx + ddy * ddy);
                             if (dist < radius) {
                                 float falloff = 1.0f - (dist / radius);
-                                if (j == playerIdx) m_em->damagePlayer(j, damage * falloff);
+                                if (j == playerIdx) { m_em->hitFrom(deathPos); m_em->damagePlayer(j, damage * falloff); }
                                 else {
                                     m_em->healths[j].currentHp -= damage * falloff;
                                     m_em->healths[j].hitFlash = 0.16f;
@@ -1335,6 +1353,68 @@ private:
         m_em->spawnShockRing(at, 10.f, R, 0.3f, sf::Color(200, 120, 255), 5.f, 240.f);
     }
 
+    /**
+     * @brief 7.2: one of the two is a hurled enemy hull. Damage = hurl_damage
+     * x (impact speed / 600, 0.4..2.2) x the player's kinetic rolls; the hull
+     * thrown takes hurl_self_share of it. The target tumbles.
+     */
+    bool hurledHit(BodyUserData* udA, BodyType typeA, BodyUserData* udB, BodyType typeB) {
+        for (int pass = 0; pass < 2; ++pass) {
+            BodyUserData* ud = pass ? udB : udA;
+            BodyUserData* od = pass ? udA : udB;
+            const BodyType t = pass ? typeB : typeA, ot = pass ? typeA : typeB;
+            if (!ud || !od || t != BodyType::Enemy) continue;
+            if (ot != BodyType::Enemy && ot != BodyType::Asteroid) continue;
+            const size_t hi = m_em->getEntityIndex(ud->entityId);
+            const size_t oi = m_em->getEntityIndex(od->entityId);
+            if (hi == (size_t)-1 || oi == (size_t)-1 || hi >= m_em->enemies.size() || oi >= m_em->healths.size()) continue;
+            auto& h = m_em->enemies[hi];
+            const float minSp = wcfg("hurl_min_speed", 260.f);
+            if (h.hurled <= 0.f || h.hurlSpeed < minSp || h.hurlLast == od->entityId) continue;
+            if (m_em->healths[oi].currentHp <= 0.f) continue;
+
+            const float k = std::clamp(h.hurlSpeed / 600.f, 0.4f, 2.2f);
+            const float dmg = wcfg("hurl_damage", 70.f) * k * m_gear.kineticMul * m_fxDmg;
+            const sf::Vector2f hp = m_em->transforms[hi].position, op = m_em->transforms[oi].position;
+            sf::Vector2f push = op - hp;
+            const float pl = std::sqrt(push.x * push.x + push.y * push.y);
+            push = pl > 0.01f ? push / pl : sf::Vector2f(0.f, -1.f);
+            const sf::Vector2f at = hp + push * (pl * 0.5f);
+
+            if (ot == BodyType::Enemy && oi < m_em->enemies.size()) {
+                if (!isRamInvulnerable(oi)) {
+                    m_em->healths[oi].currentHp -= dmg;
+                    m_em->fxDealt += dmg;
+                    m_em->healths[oi].trophyMark = 2.f;
+                    m_em->healths[oi].hitFlash = 0.22f;
+                    m_em->enemies[oi].hitFlashTimer = 0.22f;
+                    m_em->enemies[oi].timesHit++;
+                    m_em->enemies[oi].provoke();
+                    const float kb = wcfg("hurl_knockback", 700.f) * std::min(1.5f, k);
+                    b2Body_ApplyLinearImpulseToCenter(m_em->physics[oi].bodyId, { push.x * kb / SCALE, push.y * kb / SCALE }, true);
+                    staggerEnemy(oi, push, kb * 0.8f, std::clamp(k * 0.6f, 0.f, 1.f));
+                }
+            }
+            else {
+                m_em->healths[oi].currentHp -= dmg;
+                m_em->healths[oi].hitFlash = 0.18f;
+            }
+            m_em->healths[hi].currentHp -= dmg * wcfg("hurl_self_share", 0.5f);
+            m_em->healths[hi].hitFlash = 0.22f;
+            h.hitFlashTimer = 0.22f;
+            h.hurlLast = od->entityId;
+            h.hurlSpeed *= 0.55f;          // it gave the hit its speed
+
+            m_em->sfx("player.kinetic.hit", at, std::clamp(0.5f + 0.3f * k, 0.5f, 1.f));
+            m_em->spawnImpact(at, sf::Color(255, 220, 160), push * 350.f);
+            m_em->spawnShockRing(at, 6.f, 40.f + 30.f * k, 0.2f, sf::Color(255, 200, 120), 3.f, 230.f);
+            m_em->addTrauma(0.08f + 0.06f * k);
+            if (k > 1.f) m_em->requestHitstop(0.02f, 0.06f, 0.4f);
+            return true;
+        }
+        return false;
+    }
+
     bool isRamInvulnerable(size_t idx) const {
         return idx < m_em->enemies.size() &&
             m_em->enemies[idx].ramState == RamState::Charge;
@@ -1380,6 +1460,7 @@ private:
             if (!perfect) {
                 const bool had = ps.hyperarmor;
                 ps.hyperarmor = true;
+                m_em->hitFrom(m_em->transforms[enIdx].position);
                 thorns(enIdx, m_em->damagePlayer(playerIdx, acfg(enIdx, "ram_damage", 95.f)));
                 ps.hyperarmor = had;
             }
@@ -1787,6 +1868,7 @@ private:
             ec.bashCooldown = std::max(ec.bashCooldown, acfg(i, "bash_hit_cooldown", 2.0f));
             ec.ramCooldown = std::max(ec.ramCooldown, acfg(i, "hit_confirm_cooldown", 0.f));
 
+            m_em->hitFrom(m_em->transforms[i].position);
             thorns(i, m_em->damagePlayer(playerIdx, acfg(i, "bash_damage", 30.f)));
             php.invulTimer = acfg(i, "bash_iframes", 0.5f);
 
@@ -2040,6 +2122,7 @@ private:
                 }
                 if (ph.invulTimer > 0.f && !s.byPlayer) onDodgeAte(playerIdx, at);
                 if (ph.invulTimer <= 0.f && !s.byPlayer) {
+                    m_em->hitFrom(at);
                     m_em->damagePlayer(playerIdx, s.damage);
                     ph.invulTimer = s.iframes;
                     m_em->staggerPlayer(playerIdx, s.dir, s.knockback,
@@ -2175,6 +2258,7 @@ private:
         ec.ramChainLeft = 0;
         ec.bashCooldown = std::max(ec.bashCooldown, acfg(enIdx, "hit_confirm_cooldown", 0.f));
 
+        m_em->hitFrom(m_em->transforms[enIdx].position);
         thorns(enIdx, m_em->damagePlayer(playerIdx, acfg(enIdx, "ram_damage", 95.f)));
         php.invulTimer = acfg(enIdx, "ram_iframes", 1.0f);
 
@@ -2284,7 +2368,7 @@ private:
                 onDodgeAte(playerIdx, o);
                 continue;
             }
-            if (j == playerIdx) m_em->damagePlayer(j, damage * falloff);
+            if (j == playerIdx) { m_em->hitFrom(o); m_em->damagePlayer(j, damage * falloff); }
             else {
                 m_em->healths[j].currentHp -= damage * falloff;
                 m_em->healths[j].hitFlash = 0.16f;

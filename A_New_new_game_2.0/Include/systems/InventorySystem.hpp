@@ -44,6 +44,7 @@
 #include "utils/ClassTuning.hpp"
 #include "utils/LevelGen.hpp"
 #include "utils/ZoneArchetypes.hpp"
+#include "utils/PlayerFx.hpp"
 #include <SFML/Graphics.hpp>
 #include <sol/sol.hpp>
 #include <array>
@@ -111,7 +112,7 @@ public:
     void update(float dt) override {
         if (!m_em || !m_lua || !m_inv || !m_inv->cat) return;
         const size_t pi = m_em->getEntityIndex(m_playerEntityId);
-        if (pi == (size_t)-1 || pi >= m_em->players.size()) return;
+        if (pi == (size_t)-1 || pi >= m_em->players.size()) { m_fx.update(dt, *m_em, (size_t)-1); return; }
         auto& ps = m_em->players[pi];
         auto& hp = m_em->healths[pi];
 
@@ -168,6 +169,7 @@ public:
             if (hp.currentHp >= hp.maxHp - 0.01f) ps.droneHealLeft = 0.f;
             m_droneT += dt;
         }
+        m_fx.update(dt, *m_em, pi);   // 7.3: the shield bubble, the drone, consumable effects
         if (m_hudMsgT > 0.f) m_hudMsgT -= dt;
         if (m_swapShown > 0.f) m_swapShown = std::max(0.f, m_swapShown - dt);
     }
@@ -439,27 +441,13 @@ public:
         }
     }
 
-    /// The drone worker, in world space: a small hull circling the ship with
-    /// a green line to it while it heals.
+    /// World space (7.3): the deflector bubble, the drone worker, the
+    /// consumables' effects (utils/PlayerFx.hpp).
     void drawWorld() {
         if (!m_em || !m_window) return;
-        const size_t pi = m_em->getEntityIndex(m_playerEntityId);
-        if (pi == (size_t)-1 || pi >= m_em->players.size()) return;
-        const auto& ps = m_em->players[pi];
-        if (ps.droneHealLeft <= 0.f) return;
-        const sf::Vector2f c = m_em->transforms[pi].position;
-        const float r = std::max(34.f, m_em->healths[pi].visualRadius * 1.6f);
-        const float a = m_droneT * 2.2f;
-        const sf::Vector2f p = c + sf::Vector2f(std::cos(a), std::sin(a)) * r;
-        tdraw::Batch b;
-        b.line(p, c + (p - c) * 0.35f, 2.f, sf::Color(80, 240, 130, 170));
-        const float h = 9.f;
-        b.tri({ p.x, p.y - h }, { p.x + h, p.y }, { p.x, p.y + h }, sf::Color(60, 70, 84));
-        b.tri({ p.x, p.y - h }, { p.x, p.y + h }, { p.x - h, p.y }, sf::Color(60, 70, 84));
-        b.rect(p.x - 2.f, p.y - 2.f, 4.f, 4.f, sf::Color(40, 245, 255));
-        b.line({ p.x - h - 5.f, p.y }, { p.x + h + 5.f, p.y }, 1.5f, sf::Color(214, 222, 232));
-        b.draw(*m_window);
+        m_fx.draw(*m_window);
     }
+    PlayerFx& fx() { return m_fx; }
 
     /// For the dev menu / harness: show a line on the HUD.
     void hudMessage(const std::string& s, float t = 1.8f) { m_hudMsg = s; m_hudMsgT = t; }
@@ -538,6 +526,7 @@ private:
             ps.regenBoost = d->regenBoost;
             spend();
             m_lastCellSlot = beltSlot;
+            m_fx.onFusion();
             m_em->sfxUi("player.repair.start", 0.8f, 1.25f);
             return true;
         }
@@ -559,7 +548,7 @@ private:
             ps.weaponOverheated = false;
             ps.heatCoolDelay = 0.f;
             spend();
-            m_em->spawnShockRing(m_em->transforms[pi].position, 8.f, 70.f, 0.25f, sf::Color(120, 220, 255), 4.f, 230.f);
+            m_fx.onCoolant();   // 7.3: the full steam-heat exhaust
             m_em->sfxUi("player.vent.good", 0.9f, 1.1f);
             return true;
         }
@@ -567,7 +556,7 @@ private:
             if (ps.corruption <= 0.001f) { why = "NO CORRUPTION"; return false; }
             ps.corruption = 0.f;   // max hull comes back; the hull fill keeps its fraction
             spend();
-            m_em->spawnShockRing(m_em->transforms[pi].position, 10.f, 110.f, 0.35f, sf::Color(200, 160, 255), 5.f, 240.f);
+            m_fx.onDisruptor();   // 7.3: violet lightning vented out, small black holes
             m_em->sfxUi("player.repair.done", 0.9f, 1.2f);
             return true;
         }
@@ -601,6 +590,7 @@ private:
     float m_wheel = 0.f;
     int   m_lastRepairSlot = 0, m_lastDroneSlot = -1, m_lastCellSlot = -1;
     float m_droneT = 0.f;
+    PlayerFx m_fx;      ///< 7.3
     std::string m_hudMsg;
     float m_hudMsgT = 0.f;
     float m_swapShown = 0.f;

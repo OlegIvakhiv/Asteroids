@@ -124,14 +124,12 @@ public:
         updateWaves(dt);
         updateNeedles(dt);
         tickBurn(dt);
-        for (size_t i = m_bolts.size(); i-- > 0;) {
-            m_bolts[i].t -= dt;
-            if (m_bolts[i].t <= 0.f) { m_bolts[i] = m_bolts.back(); m_bolts.pop_back(); }
-        }
+        updateBolts(dt, pi);
 
         updateRails(dt);
         updateLimpets(dt);
         updateBarbs();
+        tickHurled(dt);
         updateHook(dt, pi);
         updateGrab(dt, pi);
 
@@ -156,55 +154,125 @@ public:
         if (!m_window || !m_em) return;
         sf::VertexArray va(sf::PrimitiveType::Triangles);
         sf::VertexArray glow(sf::PrimitiveType::Triangles);
+        const TransformComponent* dtf = playerTf();   // 7.2: where the guns are NOW
 
-        // ---- Arc waves: a crescent, bright core on a soft rim ----
+        // ---- Arc waves (7.2): an orb leaves the gun and opens into a
+        // crescent of shimmering electricity: a soft rim, a bright core and
+        // two crackling strands that re-jitter every frame. ----
         for (const Wave& w : m_waves) {
             const float u = std::clamp(w.age / std::max(0.01f, w.life), 0.f, 1.f);
             const float fade = u < 0.75f ? 1.f : 1.f - (u - 0.75f) / 0.25f;
+            const float open = std::clamp(w.age / std::max(0.01f, w.orbT), 0.f, 1.f);
             const sf::Vector2f side(-w.dir.y, w.dir.x);
             const float half = w.width * 0.5f;
-            const int N = 14;
-            sf::Vector2f prev;
+            // The orb: strongest at the muzzle, gone once the arc is open.
+            if (open < 1.f) {
+                const float o = 1.f - open;
+                const float flick = 0.8f + 0.2f * std::sin(m_time * 90.f + w.seed);
+                disc(glow, w.pos, (w.orbW * 1.3f + 6.f) * flick, ui(w.col, 150.f * o));
+                disc(va, w.pos, w.orbW * 0.45f * flick + 1.f, ui(sf::Color(245, 252, 255), 255.f * o));
+                for (int c = 0; c < 3; ++c) {   // crackles round it
+                    const float a = rnd(0.f, 6.2832f);
+                    const sf::Vector2f e = w.pos + sf::Vector2f(std::cos(a), std::sin(a)) * (w.orbW * rnd(0.6f, 1.1f));
+                    line(va, w.pos, e, 1.2f, ui(sf::Color(225, 245, 255), 220.f * o));
+                }
+            }
+            const int N = 18;
+            const float shimmer = 0.75f + 0.25f * std::sin(m_time * 47.f + w.seed);
+            const float jit = 2.5f + 3.5f * open;
+            sf::Vector2f prev, prevA, prevB;
             for (int k = 0; k <= N; ++k) {
                 const float s = -1.f + 2.f * k / N;
                 const sf::Vector2f p = w.pos + side * (s * half) - w.dir * (s * s * half * 0.45f);
+                const float edge = 1.f - std::fabs(s);
+                // Strands: jagged, fresh every frame, pinned at the tips.
+                const float pin = std::sqrt(std::max(0.f, edge));
+                const sf::Vector2f pa = p + w.dir * (rnd(-jit, jit) * pin) + side * (rnd(-1.f, 1.f) * pin);
+                const sf::Vector2f pb = p - w.dir * (rnd(0.5f, 1.f) * jit * 1.6f * pin) + w.dir * (rnd(-jit, jit) * 0.6f * pin);
                 if (k > 0) {
-                    const float edge = 1.f - std::fabs(s);
-                    const float thick = 2.f + 5.f * std::sqrt(std::max(0.f, edge));
-                    line(glow, prev, p, thick * 2.6f, ui(w.col, 70.f * fade));
-                    line(va, prev, p, thick, ui(sf::Color(235, 250, 255), 235.f * fade));
+                    const float thick = (2.f + 5.f * pin) * (0.35f + 0.65f * open);
+                    line(glow, prev, p, thick * 3.f, ui(w.col, 75.f * fade * shimmer));
+                    line(va, prev, p, thick * 0.75f, ui(sf::Color(235, 250, 255), 225.f * fade * shimmer));
+                    line(glow, prevA, pa, 1.6f, ui(sf::Color(200, 235, 255), 200.f * fade * open));
+                    line(va, prevB, pb, 1.1f, ui(w.col, 190.f * fade * open));
                 }
-                prev = p;
+                prev = p; prevA = pa; prevB = pb;
             }
         }
 
-        // ---- Lightning ----
-        for (const Bolt& b : m_bolts) {
-            const float a = std::clamp(b.t / b.t0, 0.f, 1.f);
-            for (size_t k = 1; k < b.pts.size(); ++k) {
-                line(glow, b.pts[k - 1], b.pts[k], 9.f, ui(sf::Color(110, 170, 255), 90.f * a));
-                line(va, b.pts[k - 1], b.pts[k], 2.4f, ui(sf::Color(235, 245, 255), 255.f * a));
+        // ---- Lightning (7.2): jagged, re-shaped every frame; a miss tapers ----
+        for (Bolt& b : m_bolts) {
+            if (b.anchored && dtf) {   // 7.2: the gun end follows the ship to this very frame
+                const sf::Vector2f shift = toWorld(*dtf, b.aLocal) - b.a;
+                const size_t n = b.pts.size();
+                for (size_t k = 0; k < n; ++k)
+                    b.pts[k] += shift * (b.miss ? 1.f : 1.f - static_cast<float>(k) / std::max<size_t>(1, n - 1));
+                for (auto& fk : b.forks) for (auto& q : fk) q += shift * (b.miss ? 1.f : 0.5f);
+                b.a += shift;
+                if (b.miss) b.b += shift;
             }
+            const float a = std::clamp(b.t / b.t0, 0.f, 1.f);
+            const float flick = (std::rand() % 5 == 0) ? 0.55f : 1.f;
+            const size_t n = b.pts.size();
+            for (size_t k = 1; k < n; ++k) {
+                const float u = static_cast<float>(k) / static_cast<float>(n - 1);
+                const float taper = b.miss ? std::pow(1.f - u, 0.8f) : 1.f;
+                const float fa = b.miss ? (1.f - 0.6f * u) : 1.f;
+                line(glow, b.pts[k - 1], b.pts[k], 10.f * taper + 1.f, ui(sf::Color(110, 170, 255), 95.f * a * fa * flick));
+                line(va, b.pts[k - 1], b.pts[k], 2.6f * taper + 0.3f, ui(sf::Color(235, 245, 255), 255.f * a * fa * flick));
+            }
+            for (const auto& fk : b.forks)
+                for (size_t k = 1; k < fk.size(); ++k) {
+                    const float tp = 1.f - static_cast<float>(k) / fk.size();
+                    line(glow, fk[k - 1], fk[k], 5.f * tp + 1.f, ui(sf::Color(110, 170, 255), 70.f * a));
+                    line(va, fk[k - 1], fk[k], 1.4f * tp + 0.3f, ui(sf::Color(220, 235, 255), 220.f * a * tp));
+                }
+            if (b.anchored) disc(glow, b.a, 9.f * a * flick + 3.f, ui(sf::Color(150, 200, 255), 170.f * a));
         }
 
         // ---- The beam: rim, then a core that thickens as it ramps ----
+        if (m_beam.on && dtf) {   // 7.2: re-pinned to the guns
+            m_beam.a = toWorld(*dtf, m_beam.aL);
+            m_beam.focal = toWorld(*dtf, m_beam.focalL);
+            if (m_beam.tipL) m_beam.b = toWorld(*dtf, m_beam.bL);
+            for (size_t g = 0; g < m_beam.barrels.size() && g < m_beam.barrelsL.size(); ++g)
+                m_beam.barrels[g] = toWorld(*dtf, m_beam.barrelsL[g]);
+        }
         if (m_beam.on) {
             const float r = m_beam.ramp;
             const float flick = 0.85f + 0.15f * std::sin(m_time * 60.f);
-            line(glow, m_beam.a, m_beam.b, (m_beam.w * 3.f + 10.f * r) * flick, ui(m_beam.col, 80.f + 60.f * r));
-            line(va, m_beam.a, m_beam.b, m_beam.w * (0.7f + 0.8f * r), ui(sf::Color(250, 252, 255), 245.f));
+            if (m_beam.barrels.empty()) {
+                line(glow, m_beam.a, m_beam.b, (m_beam.w * 3.f + 10.f * r) * flick, ui(m_beam.col, 80.f + 60.f * r));
+                line(va, m_beam.a, m_beam.b, m_beam.w * (0.7f + 0.8f * r), ui(sf::Color(250, 252, 255), 245.f));
+            }
+            else {
+                // The lens (7.2): thin beams in, a hot focal point, one beam out.
+                const float thin = 0.45f + 0.25f / std::sqrt(static_cast<float>(m_beam.barrels.size()));
+                for (const sf::Vector2f& g : m_beam.barrels) {
+                    line(glow, g, m_beam.focal, (m_beam.w * 1.8f + 4.f * r) * flick, ui(m_beam.col, 60.f + 40.f * r));
+                    line(va, g, m_beam.focal, m_beam.w * thin * (0.7f + 0.5f * r), ui(sf::Color(245, 250, 255), 230.f));
+                }
+                const float pulse = 0.8f + 0.2f * std::sin(m_time * 75.f);
+                disc(glow, m_beam.focal, (m_beam.w * 1.6f + 6.f + 6.f * r) * pulse, ui(m_beam.col, 170.f));
+                disc(va, m_beam.focal, (m_beam.w * 0.6f + 1.5f) * pulse, sf::Color(255, 255, 255, 250));
+                line(glow, m_beam.focal, m_beam.b, (m_beam.w * 3.f + 10.f * r) * flick, ui(m_beam.col, 80.f + 60.f * r));
+                line(va, m_beam.focal, m_beam.b, m_beam.w * (0.7f + 0.8f * r), ui(sf::Color(250, 252, 255), 245.f));
+            }
         }
 
         // ---- The flame: a flickering cone of additive heat under the embers ----
-        if (m_flameDraw.on) {
-            const sf::Vector2f o = m_flameDraw.a, d = m_flameDraw.dir;
+        for (size_t fs = 0; m_flameDraw.on && fs < std::max<size_t>(1, m_flameDraw.from.size()); ++fs) {
+            const bool per = !m_flameDraw.from.empty() && dtf;
+            const sf::Vector2f o = per ? toWorld(*dtf, m_flameDraw.from[fs]) : m_flameDraw.a;
+            const sf::Vector2f d = per ? rot(m_flameDraw.dirs[fs], dtf->rotation) : m_flameDraw.dir;
             const sf::Vector2f side(-d.y, d.x);
             const float reach = m_flameDraw.reach;
             const int layers = 3;
             for (int L = 0; L < layers; ++L) {
                 const float k = 1.f - 0.28f * L;
                 const float len = reach * k * (0.92f + 0.08f * std::sin(m_time * 37.f + L));
-                const float half = std::tan(m_flameDraw.cone * 0.5f * 3.14159f / 180.f) * len * (0.9f + 0.1f * L);
+                const float half = std::tan(m_flameDraw.cone * 0.5f * 3.14159f / 180.f) * len * (0.9f + 0.1f * L)
+                    * (m_flameDraw.from.size() > 1 ? 0.7f : 1.f);
                 const sf::Color c = L == 0 ? sf::Color(255, 90, 30, 70) : L == 1 ? sf::Color(255, 160, 60, 90) : sf::Color(255, 236, 170, 120);
                 const int segs = 6;
                 for (int s = 0; s < segs; ++s) {
@@ -265,12 +333,15 @@ private:
         float scrapBonus = 0.f, scrapCap = 0.f;
         float charge = 0.f, chargeDamage = 0.f, chargeRange = 0.f;
         int   ricochet = 0;
+        float ricochetDamage = 0.3f;    ///< 7.2: a ricochet's share of the pellet's damage
         // 6.8
         bool  noYaw = false;            ///< the kick never turns the nose (Breacher)
         bool  autoCharge = false;       ///< Gutter Flak: hold = charged shots on repeat, tap = plain
         float chargedHeat = -1.f;       ///< heat of a charged shot (-1 = heat)
         float widthEnd = -1.f;          ///< Arc: the crescent widens to this as it flies
+        float orbTime = 0.12f, orbWidth = 14.f;   ///< 7.2 Arc: it leaves the gun as an orb this wide, this long
         float rampGrace = 0.f, rampDecay = 0.f, rampDecayStep = 0.25f, magnet = 0.f;   ///< Cutter
+        float focus = 70.f;             ///< 7.2 Cutter: the lens's focal point, px ahead of the guns
     };
 
     void loadSpec(int def) {
@@ -321,12 +392,15 @@ private:
         s.charge = f("charge", 0.f);        s.chargeDamage = f("charge_damage", 0.f);
         s.chargeRange = f("charge_range", 0.f);
         s.ricochet = std::clamp(n("ricochet", 0), 0, 3);
+        s.ricochetDamage = f("ricochet_damage", 0.3f);
         s.noYaw = w["no_yaw"].get_or(false);
         s.autoCharge = w["auto_charge"].get_or(false);
         s.chargedHeat = f("charged_heat", -1.f);
         s.widthEnd = f("width_end", -1.f);
+        s.orbTime = std::max(0.01f, f("orb_time", 0.12f)); s.orbWidth = f("orb_width", 14.f);
         s.rampGrace = f("ramp_grace", 0.f);  s.rampDecay = f("ramp_decay", 0.f);
         s.rampDecayStep = std::max(0.05f, f("ramp_decay_step", 0.25f)); s.magnet = f("magnet", 0.f);
+        s.focus = f("focus", 70.f);
         m_spec = s;
     }
 
@@ -360,6 +434,7 @@ private:
                 return;
             }
             ps.energyDrive = std::max(0.f, ps.energyDrive - eCost);
+            ps.primarySpent += eCost;   // 6.9 energy rule
             m_ws->addHeat(ps, m_spec.heatPerS * cruiseK * dt, tf.position);
             const float k = std::sqrt(static_cast<float>(barrels)) * ps.primaryScale * g.plasmaDmgMul;
             sf::Vector2f origin, dir;
@@ -368,6 +443,7 @@ private:
                 const b2Vec2 v = b2Body_GetLinearVelocity(m_em->physics[pi].bodyId);
                 m_shipVel = { v.x * SCALE, v.y * SCALE };
             }
+            barrelMuzzles(ps, tf, m_barrels);   // 7.2: a stream from every gun
             if (m_spec.kind == K_FLAME) flame(dt, origin, dir, k);
             else beam(dt, origin, dir, k, ps);
             return;
@@ -427,6 +503,7 @@ private:
         ps.shootTimer = m_spec.interval * (refit ? kit.fireIntervalScale : 1.f)
             / std::max(0.1f, g.fireRateMul * ps.fxFireRateMul * ps.primaryScale2);
         ps.energyDrive = std::max(0.f, ps.energyDrive - energy);
+        ps.primarySpent += energy;   // 6.9 energy rule
         const float heat = (charged && m_spec.chargedHeat >= 0.f) ? m_spec.chargedHeat : m_spec.heat;
         m_ws->addHeat(ps, heat * (refit ? kit.shotHeatScale : 1.f) * cruiseK, tf.position);
 
@@ -438,6 +515,7 @@ private:
         // round also leaves with the ship's forward speed. Range rigs stretch
         // its life.
         const float speed = m_spec.speed * g.projSpeedMul * ps.primaryScale2 + m_ws->inheritSpeed(pi, dir);
+        // 7.2: ballistic rounds have no range (spawnBullet makes them endless).
         const float life = m_spec.life * g.rangeMul;
         float recoil = 1.f, trauma = 0.08f;
         sf::Color flash = sf::Color(255, 210, 120);
@@ -458,12 +536,12 @@ private:
         }
         case K_PELLETS: {
             const float dk = charged ? 1.f + m_spec.chargeDamage : 1.f;
-            const float lk = charged ? 1.f + m_spec.chargeRange : 1.f;
             for (int i = 0; i < m_spec.pellets; ++i) {
                 const float a = -m_spec.cone * 0.5f + m_spec.cone * (i + 0.5f) / m_spec.pellets + rnd(-2.f, 2.f);
-                const uint32_t id = spawnBullet(pos, rot(dir, a), speed * rnd(0.85f, 1.12f), life * lk * rnd(0.9f, 1.1f),
+                const uint32_t id = spawnBullet(pos, rot(dir, a), speed * rnd(0.85f, 1.12f), life,
                     dmg * dk, m_spec.knockback, 0.f, m_spec.look, charged);
-                if (charged && m_spec.ricochet > 0 && id) track(id, T_PELLET, dmg * dk * 0.8f, m_spec.ricochet);
+                // 7.2: EVERY charged pellet that lands bounces off, at random.
+                if (charged && m_spec.ricochet > 0 && id) track(id, T_PELLET, dmg * dk * m_spec.ricochetDamage, m_spec.ricochet);
             }
             recoil = charged ? 3.6f : 2.2f;
             trauma = charged ? 0.26f : 0.16f;
@@ -501,7 +579,17 @@ private:
             w.dmg = dmg;
             w.knock = m_spec.knockback;
             w.col = ps.livery.paint.plasma;
+            w.orbT = m_spec.orbTime;
+            w.orbW = m_spec.orbWidth;
+            w.seed = rnd(0.f, 100.f);
+            w.pos = pos + dir * 4.f;   // 7.2: from the gun's mouth
             m_waves.push_back(w);
+            // 7.2: every shot spits electric sparks off the muzzle.
+            for (int n = 0; n < 12; ++n) {
+                const sf::Vector2f d = rot(dir, rnd(-70.f, 70.f));
+                m_em->particles.push_back({ pos, d * rnd(160.f, 480.f) + m_ws->inheritSpeed(pi, dir) * dir,
+                    (std::rand() % 3) ? sf::Color(220, 240, 255, 240) : ui(w.col, 240.f), rnd(0.08f, 0.18f), 0.18f, rnd(1.5f, 3.f) });
+            }
             if (echoNow) { Wave e = w; e.dir = rot(dir, 3.f); e.pos = pos + e.dir * 10.f; m_waves.push_back(e); }   // Echo Cogitator
             recoil = 1.4f;
             trauma = 0.10f;
@@ -561,6 +649,12 @@ private:
         b.lifetime = life;
         b.stunOnHit = stun;
         b.armsRound = true;
+        // 7.2: ballistic rounds (every look a gun fires; not needles, barbs or
+        // rockets) have no range: they fly till they've left the screen.
+        if (look == "tracer" || look == "slug" || look == "molten" || look == "pellet" || look == "scrap") {
+            b.endless = 1;
+            b.lifetime = std::max(life, 8.f);
+        }
         auto& sh = m_em->renders[bi].shape;
         const auto pts = [&](std::initializer_list<sf::Vector2f> p) {
             sh.setPointCount(p.size());
@@ -661,7 +755,9 @@ private:
             m_tracked[i] = m_tracked.back();
             m_tracked.pop_back();
             if (done.type == T_SEEKER) blast(at, done.radius, done.value, sf::Color(255, 150, 60), 260.f, "maniac.rocket.blast");
-            else if (done.type == T_PELLET && hit && done.left > 0) ricochet(at, done);
+            // 7.2: a pellet's round is endless, so its "time left" no longer
+            // tells a hit from leaving the screen: something must be there.
+            else if (done.type == T_PELLET && done.left > 0 && nearestTo(at, 24.f, 0) != (size_t)-1) ricochet(at, done);
             else if (done.type == T_NEEDLE && hit) stick(at, done);
             else if (done.type == T_BARB && hit) stickBarb(at, done);
         }
@@ -716,32 +812,22 @@ private:
         m_em->addTrauma(0.07f);
     }
 
-    /// A charged Gutter Flak pellet hit something: it carries on to the
-    /// nearest other target in reach, or glances off at random.
+    /// A charged Gutter Flak pellet hit something: it bounces off AT RANDOM
+    /// (7.2, it used to aim at the next target), anywhere in the half turn
+    /// facing away from what it hit, at a share of the pellet's damage.
     void ricochet(sf::Vector2f at, const Tracked& t) {
         const size_t hitJ = nearestTo(at, 30.f, 0);
-        const uint32_t hitId = hitJ != (size_t)-1 ? m_em->transforms[hitJ].entityId : 0;
-        sf::Vector2f dir;
-        size_t best = (size_t)-1;
-        float bd = 320.f * 320.f;
-        forTargets([&](size_t j, BodyType type, float, const sf::Vector2f& p) {
-            if (m_em->transforms[j].entityId == hitId) return;
-            if (type == BodyType::Enemy && m_em->enemies[j].dormant) return;
-            const sf::Vector2f d = p - at;
-            float d2 = d.x * d.x + d.y * d.y;
-            if (type != BodyType::Enemy) d2 *= 2.2f;      // ships first
-            if (d2 < bd) { bd = d2; best = j; }
-        });
-        if (best != (size_t)-1) {
-            dir = m_em->transforms[best].position - at;
-            const float l = std::sqrt(dir.x * dir.x + dir.y * dir.y);
-            dir = l > 0.1f ? dir / l : sf::Vector2f(0.f, -1.f);
-        }
+        sf::Vector2f away;
+        if (hitJ != (size_t)-1) away = at - m_em->transforms[hitJ].position;
         else {
             const float sp = std::sqrt(t.vel.x * t.vel.x + t.vel.y * t.vel.y);
-            dir = rot(sp > 0.1f ? -t.vel / sp : sf::Vector2f(0.f, -1.f), rnd(-55.f, 55.f));
+            away = sp > 0.1f ? -t.vel / sp : sf::Vector2f(0.f, -1.f);
         }
-        const uint32_t id = spawnBullet(at + dir * 8.f, dir, 1050.f, 0.42f, t.value, m_spec.knockback * 0.6f, 0.f, "scrap", true);
+        const float al = std::sqrt(away.x * away.x + away.y * away.y);
+        away = al > 0.1f ? away / al : sf::Vector2f(0.f, -1.f);
+        const sf::Vector2f dir = rot(away, rnd(-85.f, 85.f));
+        const float sp = std::max(700.f, std::sqrt(t.vel.x * t.vel.x + t.vel.y * t.vel.y) * 0.85f);
+        const uint32_t id = spawnBullet(at + dir * 8.f, dir, sp, 0.42f, t.value, m_spec.knockback * 0.6f, 0.f, "scrap", true);
         if (id && t.left > 1) track(id, T_PELLET, t.value * 0.8f, t.left - 1);
         // 6.8: the bounce has to read in a fight: a hot spark, a trail, a ring.
         if (id) {
@@ -841,6 +927,8 @@ private:
         sf::Vector2f pos, dir;
         float speed = 700.f, life = 0.8f, age = 0.f, width = 120.f, dmg = 16.f, knock = 150.f;
         float width0 = 120.f, width1 = 120.f;   ///< 6.8: it widens as it flies
+        float orbT = 0.12f, orbW = 14.f;        ///< 7.2: an orb at the muzzle first, then the arc opens
+        float seed = 0.f;                       ///< 7.2: its own shimmer
         sf::Color col;
         std::vector<uint32_t> hit;
     };
@@ -851,6 +939,18 @@ private:
             Wave& w = m_waves[i];
             w.age += dt;
             w.width = w.width0 + (w.width1 - w.width0) * std::clamp(w.age / std::max(0.01f, w.life), 0.f, 1.f);
+            if (w.age < w.orbT) {   // 7.2: the orb opens out (smoothstep) into the arc
+                const float u = w.age / w.orbT;
+                w.width = w.orbW + (w.width - w.orbW) * u * u * (3.f - 2.f * u);
+            }
+            // Sparks shed off the tips as it flies.
+            if (std::rand() % 3 == 0) {
+                const sf::Vector2f side(-w.dir.y, w.dir.x);
+                const float sgn = (std::rand() % 2) ? 1.f : -1.f;
+                const sf::Vector2f tip = w.pos + side * (sgn * w.width * 0.5f) - w.dir * (w.width * 0.5f * 0.45f);
+                m_em->particles.push_back({ tip, side * (sgn * rnd(40.f, 140.f)) + w.dir * (w.speed * 0.5f),
+                    ui(sf::Color(225, 245, 255), 230.f), 0.12f, 0.12f, rnd(1.5f, 2.5f) });
+            }
             const float step = w.speed * dt;
             w.pos += w.dir * step;
             if (w.age >= w.life) { m_waves[i] = m_waves.back(); m_waves.pop_back(); continue; }
@@ -877,8 +977,67 @@ private:
     // ========================================================================
     // CHAIN COIL
     // ========================================================================
-    struct Bolt { std::vector<sf::Vector2f> pts; float t = 0.12f, t0 = 0.12f; };
+    /// 7.2: a bolt is its two ends plus a shape re-drawn every frame. The
+    /// first leg is pinned to the gun (anchored: an offset in the ship's own
+    /// frame), so it rides with the ship; a miss tapers to nothing.
+    struct Bolt {
+        sf::Vector2f a, b;
+        sf::Vector2f aLocal;            ///< anchored: the muzzle in the ship's frame
+        bool anchored = false, miss = false;
+        float strength = 1.f, t = 0.12f, t0 = 0.12f, re = 0.f;
+        std::vector<sf::Vector2f> pts;
+        std::vector<std::vector<sf::Vector2f>> forks;
+    };
     std::vector<Bolt> m_bolts;
+
+    void updateBolts(float dt, size_t pi) {
+        const bool ship = pi != (size_t)-1 && pi < m_em->transforms.size();
+        for (size_t i = m_bolts.size(); i-- > 0;) {
+            Bolt& b = m_bolts[i];
+            b.t -= dt;
+            if (b.t <= 0.f) { m_bolts[i] = m_bolts.back(); m_bolts.pop_back(); continue; }
+            if (b.anchored && ship) {
+                const auto& tf = m_em->transforms[pi];
+                const sf::Vector2f na = tf.position + rot(b.aLocal, tf.rotation);
+                if (b.miss) b.b += na - b.a;   // a miss is all ours: it moves with the gun
+                b.a = na;
+            }
+            b.re -= dt;
+            if (b.re <= 0.f) { b.re = 0.022f; shapeBolt(b); }   // ~45 fresh shapes a second
+        }
+    }
+
+    /// A sharp, chaotic zig-zag: a random walk that snaps back hard, pinned
+    /// at both ends (a miss only at the gun), plus a fork or two.
+    void shapeBolt(Bolt& b) {
+        b.pts.clear();
+        b.forks.clear();
+        const sf::Vector2f d = b.b - b.a;
+        const float len = std::sqrt(d.x * d.x + d.y * d.y);
+        if (len < 1.f) return;
+        const sf::Vector2f dir = d / len, n(-dir.y, dir.x);
+        const int segs = std::clamp(static_cast<int>(len / 13.f), 4, 48);
+        const float amp = 15.f * b.strength;
+        float off = 0.f;
+        for (int k = 0; k <= segs; ++k) {
+            const float u = static_cast<float>(k) / segs;
+            const float pin = b.miss ? std::min(1.f, u * 4.f) : std::min(1.f, std::min(u, 1.f - u) * 5.f);
+            off = std::clamp(-off * 0.45f + rnd(-1.f, 1.f) * amp, -amp * 1.3f, amp * 1.3f);   // flips side: sharp
+            b.pts.push_back(b.a + d * u + n * (off * pin) + dir * rnd(-3.f, 3.f) * pin);
+        }
+        const int nf = (len > 90.f) ? 1 + std::rand() % 2 : 0;
+        for (int f = 0; f < nf; ++f) {
+            const size_t at = 1 + std::rand() % std::max<size_t>(1, b.pts.size() - 2);
+            std::vector<sf::Vector2f> fk{ b.pts[at] };
+            sf::Vector2f fd = rot(dir, rnd(25.f, 50.f) * ((std::rand() % 2) ? 1.f : -1.f));
+            const int fs = 3 + std::rand() % 3;
+            for (int s = 0; s < fs; ++s) {
+                fd = rot(fd, rnd(-35.f, 35.f));
+                fk.push_back(fk.back() + fd * rnd(9.f, 16.f));
+            }
+            b.forks.push_back(std::move(fk));
+        }
+    }
 
     void chain(sf::Vector2f origin, sf::Vector2f dir, float dmg) {
         // First target: nearest to the aim line inside range and the aim cone.
@@ -895,8 +1054,16 @@ private:
             const float score = dist * (2.f - c) * (type == BodyType::Enemy ? 0.6f : 1.f);
             if (score < bestScore) { bestScore = score; first = j; }
         });
+        // 7.2: a spark off the gun on every shot.
+        for (int n = 0; n < 9; ++n) {
+            const sf::Vector2f d = rot(dir, rnd(-60.f, 60.f));
+            m_em->particles.push_back({ origin, d * rnd(140.f, 420.f) + shipVel(),
+                (std::rand() % 3) ? sf::Color(225, 240, 255, 245) : sf::Color(140, 180, 255, 235), rnd(0.07f, 0.16f), 0.16f, rnd(1.5f, 3.f) });
+        }
+        m_em->spawnImpact(origin, sf::Color(190, 215, 255), dir * 120.f);
         if (first == (size_t)-1) {
-            addBolt(origin, origin + rot(dir, rnd(-10.f, 10.f)) * (range() * 0.6f), 0.6f);
+            // 7.2: nothing caught: it reaches a little further and fades out to a point.
+            addBolt(origin, origin + rot(dir, rnd(-8.f, 8.f)) * (range() * 0.85f), 1.f, true, true);
             return;
         }
         std::vector<uint32_t> hit;
@@ -905,7 +1072,7 @@ private:
         float d = dmg;
         for (int k = 0; k <= m_spec.jumps && cur != (size_t)-1; ++k) {
             const sf::Vector2f p = m_em->transforms[cur].position;
-            addBolt(from, p, k == 0 ? 1.f : 0.75f);
+            addBolt(from, p, 1.f, k == 0, false);   // 7.2: every jump as wild as the first
             hit.push_back(m_em->transforms[cur].entityId);
             if (strike(cur, d, sf::Vector2f(0.f, 0.f), 0.f, m_spec.stun))
                 m_em->spawnImpact(p, sf::Color(170, 200, 255), sf::Vector2f(0.f, 0.f));
@@ -927,18 +1094,21 @@ private:
         }
     }
 
-    void addBolt(sf::Vector2f a, sf::Vector2f b, float strength) {
+    void addBolt(sf::Vector2f a, sf::Vector2f b, float strength, bool anchored = false, bool miss = false) {
         Bolt bolt;
-        const sf::Vector2f d = b - a;
-        const float len = std::sqrt(d.x * d.x + d.y * d.y);
-        const int segs = std::clamp(static_cast<int>(len / 22.f), 3, 18);
-        const sf::Vector2f n = len > 0.1f ? sf::Vector2f(-d.y / len, d.x / len) : sf::Vector2f(0.f, 0.f);
-        for (int k = 0; k <= segs; ++k) {
-            const float u = static_cast<float>(k) / segs;
-            const float jit = (k == 0 || k == segs) ? 0.f : rnd(-11.f, 11.f) * strength;
-            bolt.pts.push_back(a + d * u + n * jit);
+        bolt.a = a;
+        bolt.b = b;
+        bolt.strength = strength;
+        bolt.miss = miss;
+        const size_t pi = m_em->getEntityIndex(m_playerEntityId);
+        if (anchored && pi != (size_t)-1 && pi < m_em->transforms.size()) {
+            const auto& tf = m_em->transforms[pi];
+            bolt.anchored = true;
+            bolt.aLocal = rot(a - tf.position, -tf.rotation);
         }
-        bolt.t = bolt.t0 = 0.10f + 0.06f * strength;
+        bolt.t = bolt.t0 = miss ? 0.2f : 0.16f;
+        shapeBolt(bolt);
+        const sf::Vector2f d = b - a;
         m_bolts.push_back(bolt);
         // A few sparks along it
         for (int k = 0; k < 4; ++k) {
@@ -959,13 +1129,39 @@ private:
         m_flameDraw.dir = dir;
         m_flameDraw.reach = reach;
         m_flameDraw.cone = m_spec.cone;
-        for (int n = 0; n < 12; ++n) {
-            const sf::Vector2f d = rot(dir, rnd(-m_spec.cone * 0.5f, m_spec.cone * 0.5f));
-            const float life = rnd(0.22f, 0.32f);
-            const float sp = reach / 0.28f * rnd(0.7f, 1.05f);
-            const int pick = std::rand() % 10;
-            const sf::Color c = pick < 3 ? sf::Color(255, 244, 196, 240) : pick < 7 ? sf::Color(255, 160, 54, 235) : sf::Color(232, 80, 34, 220);
-            m_em->particles.push_back({ origin + d * rnd(0.f, 14.f), d * sp + m_shipVel, c, life, life, rnd(5.f, 9.f) });
+        // 7.2: a stream out of every barrel, each aimed to merge with the
+        // others toward the end of the reach (the damage cone is unchanged).
+        m_flameDraw.from.clear();
+        m_flameDraw.dirs.clear();
+        if (m_barrels.empty()) m_barrels.push_back(origin);
+        const sf::Vector2f merge = origin + dir * (reach * 0.8f);
+        for (const sf::Vector2f& b : m_barrels) {
+            sf::Vector2f bd = merge - b;
+            const float bl = std::sqrt(bd.x * bd.x + bd.y * bd.y);
+            bd = bl > 1.f ? bd / bl : dir;
+            m_flameDraw.from.push_back(b);
+            m_flameDraw.dirs.push_back(bd);
+        }
+        if (const TransformComponent* tf = playerTf()) {   // 7.2: pinned to the guns at draw time
+            for (size_t s = 0; s < m_flameDraw.from.size(); ++s) {
+                m_flameDraw.from[s] = toLocal(*tf, m_flameDraw.from[s]);
+                m_flameDraw.dirs[s] = rot(m_flameDraw.dirs[s], -tf->rotation);
+            }
+        }
+        const int per = std::max(5, 12 / static_cast<int>(m_barrels.size()) + 2);
+        const float cone = m_barrels.size() > 1 ? m_spec.cone * 0.75f : m_spec.cone;
+        for (size_t s = 0; s < m_flameDraw.from.size(); ++s) {
+            const TransformComponent* ptf = playerTf();
+            const sf::Vector2f o = ptf ? toWorld(*ptf, m_flameDraw.from[s]) : m_flameDraw.from[s];
+            const sf::Vector2f od = ptf ? rot(m_flameDraw.dirs[s], ptf->rotation) : m_flameDraw.dirs[s];
+            for (int n = 0; n < per; ++n) {
+                const sf::Vector2f d = rot(od, rnd(-cone * 0.5f, cone * 0.5f));
+                const float life = rnd(0.22f, 0.32f);
+                const float sp = reach / 0.28f * rnd(0.7f, 1.05f);
+                const int pick = std::rand() % 10;
+                const sf::Color c = pick < 3 ? sf::Color(255, 244, 196, 240) : pick < 7 ? sf::Color(255, 160, 54, 235) : sf::Color(232, 80, 34, 220);
+                m_em->particles.push_back({ o + d * rnd(0.f, 10.f), d * sp + m_shipVel, c, life, life, rnd(4.f, 8.f) });
+            }
         }
         if (std::rand() % 3 == 0) {
             const sf::Vector2f d = rot(dir, rnd(-m_spec.cone * 0.6f, m_spec.cone * 0.6f));
@@ -1023,8 +1219,54 @@ private:
     // ========================================================================
     // CUTTER BEAM
     // ========================================================================
-    struct BeamDraw { sf::Vector2f a, b; float w = 6.f, ramp = 0.f; sf::Color col; bool on = false; };
-    struct FlameDraw { sf::Vector2f a, dir; float reach = 260.f, cone = 16.f; bool on = false; };
+    struct BeamDraw {
+        sf::Vector2f a, b; float w = 6.f, ramp = 0.f; sf::Color col; bool on = false;
+        std::vector<sf::Vector2f> barrels;   ///< 7.2: the lens: every gun's beam meets at `focal`
+        sf::Vector2f focal;
+        // 7.2: everything at the gun end, in the ship's own frame: drawn from
+        // where the ship IS at draw time, so the beam never trails the guns.
+        sf::Vector2f aL, focalL, bL;
+        std::vector<sf::Vector2f> barrelsL;
+        bool tipL = false;                   ///< nothing hit: the tip rides with the ship too
+    };
+    struct FlameDraw {
+        sf::Vector2f a, dir; float reach = 260.f, cone = 16.f; bool on = false;
+        std::vector<sf::Vector2f> from, dirs;   ///< 7.2: one stream per barrel, in the SHIP'S frame (see shipFrame)
+    };
+
+    /// 7.2: the player's transform, for pinning streams and bolts to the guns.
+    const TransformComponent* playerTf() const {
+        const size_t pi = m_em->getEntityIndex(m_playerEntityId);
+        return (pi != (size_t)-1 && pi < m_em->transforms.size()) ? &m_em->transforms[pi] : nullptr;
+    }
+    sf::Vector2f toLocal(const TransformComponent& tf, sf::Vector2f w) const { return rot(w - tf.position, -tf.rotation); }
+    sf::Vector2f toWorld(const TransformComponent& tf, sf::Vector2f l) const { return tf.position + rot(l, tf.rotation); }
+    std::vector<sf::Vector2f> m_barrels;      ///< 7.2: the Primary muzzles this frame
+
+    /// 7.2: every Primary gun's muzzle in the world (one, mid-nose, on a
+    /// ship without a refit kit).
+    void barrelMuzzles(const PlayerComponent& ps, const TransformComponent& tf, std::vector<sf::Vector2f>& out) {
+        out.clear();
+        const ship::KitProfile& kit = ps.kit;
+        if (!(kit.valid && kit.gunCount > 0)) {
+            sf::Vector2f p, d;
+            centreMuzzle(ps, tf, p, d);
+            out.push_back(p);
+            return;
+        }
+        const int n = std::max(1, kit.primaryCount);
+        for (int i = 0; i < n; ++i) {
+            const sf::Vector2f mz = kit.gunMuzzlePx[kit.primarySlots[i]];
+            out.push_back(WeaponSystem::localToWorld(tf, { mz.x, mz.y - 10.f }));
+        }
+    }
+
+    sf::Vector2f shipVel() const {
+        const size_t pi = m_em->getEntityIndex(m_playerEntityId);
+        if (pi == (size_t)-1 || pi >= m_em->physics.size() || !b2Body_IsValid(m_em->physics[pi].bodyId)) return { 0.f, 0.f };
+        const b2Vec2 v = b2Body_GetLinearVelocity(m_em->physics[pi].bodyId);
+        return { v.x * SCALE, v.y * SCALE };
+    }
     FlameDraw m_flameDraw;
     BeamDraw m_beam;
     uint32_t m_beamTarget = 0;
@@ -1100,6 +1342,21 @@ private:
         m_beam.on = true;
         m_beam.a = origin;
         m_beam.b = tip;
+        // 7.2 LENS: with two or more guns, each fires a thin beam that
+        // converges on a focal point just ahead; from there it's one beam.
+        m_beam.barrels = m_barrels.size() > 1 ? m_barrels : std::vector<sf::Vector2f>{};
+        m_beam.focal = origin + dir * std::min(end, m_spec.focus);
+        if (const TransformComponent* tf = playerTf()) {
+            m_beam.aL = toLocal(*tf, m_beam.a);
+            m_beam.focalL = toLocal(*tf, m_beam.focal);
+            m_beam.bL = toLocal(*tf, m_beam.b);
+            m_beam.tipL = hitJ == (size_t)-1;
+            m_beam.barrelsL.clear();
+            for (const sf::Vector2f& g : m_beam.barrels) m_beam.barrelsL.push_back(toLocal(*tf, g));
+        }
+        if (!m_beam.barrels.empty() && std::rand() % 3 == 0)
+            m_em->particles.push_back({ m_beam.focal, rot(dir, rnd(-50.f, 50.f)) * rnd(60.f, 160.f) + shipVel(),
+                sf::Color(255, 250, 235, 220), 0.1f, 0.1f, rnd(1.5f, 2.5f) });
         m_beam.w = m_spec.width;
         m_beam.ramp = std::min(1.f, m_beamRamp / m_spec.ramp);
         m_beam.col = ps.livery.paint.plasma;
@@ -1125,6 +1382,10 @@ private:
         float pulseDamage = 20.f, pulseRadius = 200.f, pulseKnock = 900.f, pulseCharge = 0.5f, pulseEnergy = 15.f;   ///< Graviton pulse
         float swingMax = 1400.f, detach = 60.f;                   ///< Grapple
         int   maxBarbs = 9;
+        // 7.2: the Grapple SWING and the Graviton's held hulls
+        float swingLen = 150.f, swingAccel = 5200.f, swingDrag = 0.35f, swingTurn = 0.6f, throwBoost = 1.25f;
+        float swingMaxRadius = 30.f, hurlTime = 1.4f, pulseStun = 0.6f, panicDrain = 1.6f;
+        std::vector<std::string> swingKinds, grabKinds;
     };
     HSpec m_h;
     int   m_hDef = -2;
@@ -1170,6 +1431,17 @@ private:
         h.pulseKnock = f("pulse_knockback", 900.f); h.pulseCharge = f("pulse_charge", 0.5f);
         h.pulseEnergy = f("pulse_energy", 15.f);
         h.swingMax = f("swing_max", 1400.f); h.detach = f("detach", 60.f);
+        h.swingLen = f("swing_length", 150.f);   h.swingAccel = f("swing_accel", 5200.f);
+        h.swingDrag = f("swing_drag", 0.35f);    h.swingTurn = f("swing_turn", 0.6f);
+        h.throwBoost = f("throw_boost", 1.25f);  h.swingMaxRadius = f("swing_max_radius", 30.f);
+        h.hurlTime = f("hurl_time", 1.4f);       h.pulseStun = f("pulse_stagger", 0.6f);
+        h.panicDrain = f("panic_drain", 1.6f);
+        const auto names = [&](const char* key, std::vector<std::string>& out) {
+            if (sol::optional<sol::table> t = w[key])
+                for (size_t i = 1; i <= t->size(); ++i) out.push_back((*t)[i].get_or(std::string()));
+        };
+        names("swing_kinds", h.swingKinds);
+        names("grab_kinds", h.grabKinds);
         m_h = h;
     }
 
@@ -1204,6 +1476,7 @@ private:
             const float need = std::max(0.1f, m_h.charge * g.riftChargeMul / std::max(0.1f, ps.heavyScale2));
             m_railT += dt;
             const float u = std::min(1.f, m_railT / need);
+            ps.heavyChargeU = u;   // 7.3 HUD
             sf::Vector2f mz, dir;
             spinal(ps, tf, mz, dir);
             for (int n = 0; n < 1 + static_cast<int>(u * 3.f); ++n) {
@@ -1250,10 +1523,13 @@ private:
                 else if (pressed) deny(tf);
             }
             else if (m_hook.state == Hook::HOOKED) {
-                // 6.8b: a tap LETS GO and the thing keeps the speed it had; not
-                // reeling = the chain is locked, so flying round it swings it.
-                if (released && m_rmbHeld < m_h.tap && m_hook.armed) flingHook(ps);
-                else if (rmb && m_rmbHeld >= m_h.tap) {
+                // 7.2: HOLD = engaged, LET GO = let go. A light thing (a small
+                // ship, a small or medium rock) is SWUNG by turning the ship
+                // and THROWN on release with the speed the swing gave it. A
+                // heavy one: holding reels (mass decides who moves), release
+                // unhooks. The 6.8b tap-fling is gone.
+                if (released) letGoHook(ps);
+                else if (rmb && !m_hook.light) {
                     m_hook.len = std::max(m_hook.minLen, m_hook.len - m_h.reel * dt);
                     loop("barge.turret.loop", tf.position, 0.6f, 1.4f, 3);
                     // Reeled all the way in: it detaches by itself.
@@ -1263,7 +1539,6 @@ private:
                         if (std::sqrt(d.x * d.x + d.y * d.y) <= radiusOf(hj) + 30.f + m_h.detach) releaseGrapple(true);
                     }
                 }
-                if (released) m_hook.armed = true;   // the press that hooked it doesn't fling it
             }
             break;
         }
@@ -1272,6 +1547,7 @@ private:
             // that goes off on release (the Gutter Flak's hold, fired on letting go).
             if (m_pulseCharging) {
                 m_pulseT += dt;
+                ps.heavyChargeU = std::min(1.f, m_pulseT / std::max(0.05f, m_h.pulseCharge));   // 7.3 HUD
                 pulseFx(tf, std::min(1.f, m_pulseT / std::max(0.05f, m_h.pulseCharge)));
                 if (busy) m_pulseCharging = false;
                 else if (!rmb) { m_pulseCharging = false; firePulse(pi, ps, std::min(1.f, m_pulseT / std::max(0.05f, m_h.pulseCharge))); }
@@ -1284,7 +1560,8 @@ private:
             }
             else if (!rmb) launchGrab(pi, ps);
             else {
-                const float e = m_h.drain * dt;
+                // 7.2: a thrashing ship is harder to hold than a rock.
+                const float e = m_h.drain * (m_grab.ship ? m_h.panicDrain : 1.f) * dt;
                 if (ps.energyDrive < e || busy) dropGrab();
                 else ps.energyDrive -= e;
             }
@@ -1489,7 +1766,10 @@ private:
         float travelled = 0.f;
         uint32_t target = 0;
         float len = 0.f, held = 0.f, minLen = 70.f;
-        bool armed = false;      ///< RMB released once since it hooked
+        bool  light = false;     ///< 7.2: small enough to swing round the ship
+        float offset = 0.f;      ///< 7.2: where it hangs, in degrees off the nose
+        float lastRot = 0.f;     ///< 7.2: the ship's rotation last frame (the turn rate)
+        float swingSp = 0.f;     ///< 7.2: how fast it's going round (the chain draws taut)
     };
     Hook m_hook;
 
@@ -1528,7 +1808,17 @@ private:
                 m_hook.minLen = std::max(m_h.minLen, radiusOf(hitJ) + 46.f);   // reel to its edge, not into it
                 m_hook.len = std::max(m_hook.minLen, std::sqrt(d.x * d.x + d.y * d.y));
                 m_hook.held = 0.f;
-                m_hook.armed = !InputRegistry::isPressed((*m_lua)["rift_detonate_key"].get_or(std::string("MouseRight")));
+                m_hook.light = isLight(hitJ, m_h.swingKinds, m_h.swingMaxRadius);
+                if (m_hook.light) {
+                    // It hangs where it was hit, off the nose; turning swings it.
+                    const float shipA = m_em->transforms[pi].rotation - 90.f;
+                    float off = std::atan2(d.y, d.x) * 57.29578f - shipA;
+                    while (off > 180.f) off -= 360.f;
+                    while (off < -180.f) off += 360.f;
+                    m_hook.offset = off;
+                    m_hook.lastRot = m_em->transforms[pi].rotation;
+                    if (hitJ < m_em->enemies.size()) m_em->enemies[hitJ].provoke();
+                }
                 const auto& ps = m_em->players[pi];
                 strike(hitJ, m_h.damage * ps.heavyScale * ps.gear.riftDmgMul, sf::Vector2f(0.f, 0.f), 0.f, 0.3f);
                 m_em->spawnImpact(m_hook.pos, sf::Color(230, 230, 240), -m_hook.vel * 0.3f);
@@ -1548,6 +1838,7 @@ private:
         sf::Vector2f d = m_hook.pos - ship;
         const float dist = std::sqrt(d.x * d.x + d.y * d.y);
         if (dist > m_hook.len * 2.2f + 300.f) { releaseGrapple(true); return; }
+        if (m_hook.light) { swingHook(dt, pi, j); return; }
         // 6.8b: a rock swung fast is a wrecking ball (a kinetic weapon), capped at swing_max.
         {
             const b2Vec2 vb = b2Body_GetLinearVelocity(B);
@@ -1571,21 +1862,92 @@ private:
         if (invB > 0.f) b2Body_SetLinearVelocity(B, { nB.x / SCALE, nB.y / SCALE });
     }
 
-    /// Tap while hooked: let go and throw it where you aim.
-    void flingHook(PlayerComponent& ps) {
-        const size_t j = m_em->getEntityIndex(m_hook.target);
-        const size_t pi = m_em->getEntityIndex(m_playerEntityId);
-        if (j != (size_t)-1 && pi != (size_t)-1 && b2Body_IsValid(m_em->physics[j].bodyId) && invMass(m_em->physics[j].bodyId) > 0.f) {
-            // 6.8b: no set speed. It flies on with the momentum the swing gave it.
-            const b2Vec2 v = b2Body_GetLinearVelocity(m_em->physics[j].bodyId);
-            const float sp = std::sqrt(v.x * v.x + v.y * v.y) * SCALE;
-            if (sp > 300.f) makeKinetic(j);
-            if (j < m_em->enemies.size()) {
-                BodyUserData* ud = bodyUD(m_em->physics[j].bodyId);
-                if (ud && ud->type == BodyType::Enemy && sp > 500.f) m_em->healths[j].stunTimer = std::max(m_em->healths[j].stunTimer, 0.8f);
+    /**
+     * @brief 7.2 SWING: the hooked thing hangs off the nose at swing_length
+     * and follows the ship's TURN. It's a body on a stiff chain, not glued:
+     * it accelerates at most swing_accel (less the heavier it is), so a fast
+     * flick leaves it lagging and then whipping round. Every bit of speed we
+     * give it pushes the ship back by swing_drag of it, and a heavier load
+     * slows the turn (heavyTurnK, read by InputSystem).
+     */
+    void swingHook(float dt, size_t pi, size_t j) {
+        auto& ps = m_em->players[pi];
+        const auto& tf = m_em->transforms[pi];
+        const b2BodyId A = m_em->physics[pi].bodyId, B = m_em->physics[j].bodyId;
+        const float mA = std::max(0.01f, b2Body_GetMass(A)), mB = std::max(0.01f, b2Body_GetMass(B));
+        const float rel = mB / mA;
+
+        // Reel to the swing radius (never into its own hull).
+        const float want = std::max(m_hook.minLen, m_h.swingLen + radiusOf(j));
+        m_hook.len += std::clamp(want - m_hook.len, -m_h.reel * dt, m_h.reel * dt);
+        // The offset settles slowly onto the nose: it ends up in front.
+        m_hook.offset *= std::exp(-0.8f * dt);
+
+        const float a = (tf.rotation - 90.f + m_hook.offset) * 3.14159f / 180.f;
+        const sf::Vector2f hang = tf.position + sf::Vector2f(std::cos(a), std::sin(a)) * m_hook.len;
+        const b2Vec2 vb = b2Body_GetLinearVelocity(B), va = b2Body_GetLinearVelocity(A);
+        const sf::Vector2f v(vb.x * SCALE, vb.y * SCALE), vShip(va.x * SCALE, va.y * SCALE);
+        // Where its point on the chain is going: the ship's speed plus the turn.
+        float turned = tf.rotation - m_hook.lastRot;
+        while (turned > 180.f) turned -= 360.f;
+        while (turned < -180.f) turned += 360.f;
+        const float omega = turned * 3.14159f / 180.f / std::max(dt, 0.001f);
+        m_hook.lastRot = tf.rotation;
+        const sf::Vector2f tangent(-std::sin(a), std::cos(a));
+        const sf::Vector2f target = vShip + tangent * (omega * m_hook.len) + (hang - m_hook.pos) * 9.f;
+        sf::Vector2f dv = target - v;
+        const float dl = std::sqrt(dv.x * dv.x + dv.y * dv.y);
+        const float cap = m_h.swingAccel / std::max(1.f, std::sqrt(rel * 4.f)) * dt;
+        if (dl > cap) dv *= cap / dl;
+        sf::Vector2f nv = v + dv;
+        const float sp = std::sqrt(nv.x * nv.x + nv.y * nv.y);
+        if (sp > m_h.swingMax) nv *= m_h.swingMax / sp;
+        b2Body_SetLinearVelocity(B, { nv.x / SCALE, nv.y / SCALE });
+        // The reaction: the ship feels the load.
+        const float J = m_h.swingDrag * mB / SCALE;
+        b2Body_ApplyLinearImpulseToCenter(A, { -dv.x * J, -dv.y * J }, true);
+        ps.heavyTurnK = 1.f / (1.f + m_h.swingTurn * rel * 2.f);
+        m_hook.swingSp = sp;
+
+        // A ship on the chain can't fly or fire; fast, it's a weapon already.
+        if (j < m_em->enemies.size()) {
+            BodyUserData* ud = bodyUD(B);
+            if (ud && ud->type == BodyType::Enemy) {
+                m_em->healths[j].stunTimer = std::max(m_em->healths[j].stunTimer, 0.25f);
+                if (sp > 420.f) hurl(j, 0.25f);
             }
-            m_em->sfx("player.rift.hijack", m_hook.pos, 0.6f, 1.2f);
-            m_em->spawnShockRing(m_hook.pos, 6.f, 60.f, 0.2f, ps.livery.paint.homing, 3.f, 220.f);
+        }
+        if (sp > 420.f) makeKinetic(j);
+        if (sp > 500.f && std::rand() % 3 == 0)
+            m_em->particles.push_back({ m_hook.pos, -nv * 0.15f + sf::Vector2f(rnd(-40.f, 40.f), rnd(-40.f, 40.f)),
+                sf::Color(230, 230, 240, 200), 0.18f, 0.18f, rnd(1.5f, 2.5f) });
+        loop("barge.turret.loop", tf.position, 0.25f + 0.35f * std::min(1.f, sp / 900.f), 1.0f + 0.6f * std::min(1.f, sp / 900.f), 3);
+    }
+
+    /// RMB released while hooked (7.2): a swung thing is THROWN with the
+    /// speed the swing gave it (x throw_boost); anything else just unhooks.
+    void letGoHook(PlayerComponent& ps) {
+        const size_t j = m_em->getEntityIndex(m_hook.target);
+        if (m_hook.light && j != (size_t)-1 && j < m_em->healths.size() && b2Body_IsValid(m_em->physics[j].bodyId)
+            && invMass(m_em->physics[j].bodyId) > 0.f) {
+            const b2BodyId B = m_em->physics[j].bodyId;
+            const b2Vec2 v = b2Body_GetLinearVelocity(B);
+            sf::Vector2f nv(v.x * SCALE * m_h.throwBoost, v.y * SCALE * m_h.throwBoost);
+            const float sp = std::sqrt(nv.x * nv.x + nv.y * nv.y);
+            if (sp > m_h.swingMax) nv *= m_h.swingMax / sp;
+            b2Body_SetLinearVelocity(B, { nv.x / SCALE, nv.y / SCALE });
+            if (sp > 250.f) {
+                makeKinetic(j);
+                BodyUserData* ud = bodyUD(B);
+                if (ud && ud->type == BodyType::Enemy && j < m_em->enemies.size()) {
+                    hurl(j, m_h.hurlTime);
+                    m_em->healths[j].stunTimer = std::max(m_em->healths[j].stunTimer, 0.6f + 0.4f * std::min(1.f, sp / 900.f));
+                    b2Body_SetAngularVelocity(B, (std::rand() % 2 ? 1.f : -1.f) * rnd(8.f, 14.f));
+                }
+                m_em->sfx("player.rift.hijack", m_hook.pos, 0.6f, 1.2f);
+                m_em->spawnShockRing(m_hook.pos, 6.f, 40.f + 40.f * std::min(1.f, sp / 900.f), 0.2f, ps.livery.paint.homing, 3.f, 220.f);
+                m_em->addTrauma(0.06f + 0.08f * std::min(1.f, sp / 900.f));
+            }
         }
         releaseGrapple(true);
     }
@@ -1593,6 +1955,8 @@ private:
     void releaseGrapple(bool cooldown) {
         if (m_hook.state == Hook::NONE) return;
         m_hook = Hook{};
+        if (const size_t pi = m_em->getEntityIndex(m_playerEntityId); pi != (size_t)-1 && pi < m_em->players.size())
+            m_em->players[pi].heavyTurnK = 1.f;
         if (!cooldown) return;
         const size_t pi = m_em->getEntityIndex(m_playerEntityId);
         if (pi == (size_t)-1 || pi >= m_em->players.size()) return;
@@ -1602,7 +1966,7 @@ private:
     }
 
     // ---- GRAVITON MANIPULATOR: hold a small rock in front of you, launch it ----
-    struct Grab { uint32_t id = 0; float r = 0.f; bool rocket = false; };
+    struct Grab { uint32_t id = 0; float r = 0.f; bool rocket = false; bool ship = false; };
     Grab m_grab;
 
     bool grab(size_t pi, PlayerComponent& ps) {
@@ -1612,9 +1976,8 @@ private:
         const float cosC = std::cos(m_h.grabCone * 0.5f * 3.14159f / 180.f);
         size_t best = (size_t)-1;
         float bs = 1e9f;
-        forTargets([&](size_t j, BodyType type, float r, const sf::Vector2f& p) {
-            if (type != BodyType::Asteroid || r > m_h.maxRadius) return;
-            if (m_em->healths[j].indestructible || invMass(m_em->physics[j].bodyId) <= 0.f) return;
+        forTargets([&](size_t j, BodyType, float r, const sf::Vector2f& p) {
+            if (!isLight(j, m_h.grabKinds, m_h.maxRadius)) return;   // 7.2: Wardogs too
             const sf::Vector2f d = p - tf.position;
             const float dist = std::sqrt(d.x * d.x + d.y * d.y);
             if (dist > m_h.grabRange + r || dist < 1.f) return;
@@ -1661,7 +2024,17 @@ private:
         m_grab.id = m_em->transforms[best].entityId;
         m_grab.r = radiusOf(best);
         m_grab.rocket = false;
+        BodyUserData* bud = bodyUD(m_em->physics[best].bodyId);
+        m_grab.ship = bud && bud->type == BodyType::Enemy;
         m_em->healths[best].isHoming = false;
+        if (m_grab.ship) {
+            auto& e = m_em->enemies[best];
+            e.provoke();
+            e.bashState = BashState::None;
+            e.bashStrikePending = false;
+            e.telegraphActive = false;
+            e.panic = 0.3f;
+        }
         m_em->sfx("player.rift.hijack", m_em->transforms[best].position, 0.5f, 1.4f);
         return true;
     }
@@ -1711,6 +2084,11 @@ private:
                 auto& ec = m_em->enemies[j];
                 const bool bashing = ec.bashState == BashState::Windup || ec.bashState == BashState::Lunge;
                 const bool ramming = ec.ramState == RamState::Windup || ec.ramState == RamState::Charge;
+                // 7.2: the pulse knocks ships into a tumble (DamageSystem's rules,
+                // so stagger_resist still holds the big ones).
+                if (m_h.pulseStun > 0.f && m_em->healths[j].currentHp > 0.f)
+                    m_em->staggerReqs.push_back({ m_em->transforms[j].entityId, n,
+                        550.f * k * std::clamp(1.f - dist / std::max(1.f, R + r), 0.4f, 1.f), m_h.pulseStun * k });
                 if (bashing || ramming) {
                     ec.bashState = BashState::None;
                     ec.bashStrikePending = false;
@@ -1736,11 +2114,31 @@ private:
         const auto& ps = m_em->players[pi];
         sf::Vector2f mz, dir;
         spinal(ps, tf, mz, dir);
-        const sf::Vector2f hold = mz + dir * (m_grab.r + m_h.holdDist);
+        sf::Vector2f hold = mz + dir * (m_grab.r + m_h.holdDist);
         const sf::Vector2f p = m_em->transforms[j].position;
+        float spin = 1.2f;
+        if (m_grab.ship && j < m_em->enemies.size()) {
+            // 7.2: a held Wardog PANICS: it thrashes side to side and keeps
+            // trying to tear away from the field, its engine sputtering.
+            auto& e = m_em->enemies[j];
+            e.panic = 0.3f;
+            m_em->healths[j].stunTimer = std::max(m_em->healths[j].stunTimer, 0.2f);
+            const sf::Vector2f side(-dir.y, dir.x);
+            const float t = m_time * 17.f + static_cast<float>(m_grab.id % 7);
+            hold += side * (std::sin(t) * 9.f + std::sin(t * 2.3f) * 5.f) + dir * (std::sin(t * 0.7f) * 6.f);
+            if (std::rand() % 22 == 0) m_grabTug = rot(dir, rnd(-120.f, 120.f)) * rnd(14.f, 26.f);   // a lunge to escape
+            m_grabTug *= std::exp(-6.f * dt);
+            hold += m_grabTug;
+            spin = std::sin(t * 0.9f) * 9.f;
+            if (std::rand() % 3 == 0) {
+                const sf::Vector2f back = rot(-dir, rnd(-40.f, 40.f));
+                m_em->particles.push_back({ p + back * m_grab.r, back * rnd(120.f, 260.f),
+                    sf::Color(255, static_cast<uint8_t>(rnd(140.f, 220.f)), 80, 220), 0.16f, 0.16f, rnd(2.f, 3.5f) });
+            }
+        }
         const sf::Vector2f v = (hold - p) * 14.f + tf.velocity;
         b2Body_SetLinearVelocity(m_em->physics[j].bodyId, { v.x / SCALE, v.y / SCALE });
-        b2Body_SetAngularVelocity(m_em->physics[j].bodyId, 1.2f);
+        b2Body_SetAngularVelocity(m_em->physics[j].bodyId, spin);
         loop("player.rift.full", p, 0.45f, 0.8f, 4);
         if (std::rand() % 2 == 0) {
             const float a = rnd(0.f, 6.2832f);
@@ -1769,6 +2167,12 @@ private:
                 const float ang = std::atan2(dir.y, dir.x) + 1.5707963f;
                 b2Body_SetTransform(m_em->physics[j].bodyId, b2Body_GetPosition(m_em->physics[j].bodyId), b2MakeRot(ang));
             }
+            else if (m_grab.ship) {
+                // 7.2: a flung Wardog is a projectile: what it hits takes its speed.
+                hurl(j, m_h.hurlTime);
+                m_em->healths[j].stunTimer = std::max(m_em->healths[j].stunTimer, 1.0f);
+                b2Body_SetAngularVelocity(m_em->physics[j].bodyId, (std::rand() % 2 ? 1.f : -1.f) * rnd(10.f, 16.f));
+            }
             else makeKinetic(j);
             kick(pi, ps, dir, 14.f, 0.22f);
             m_em->spawnShockRing(m_em->transforms[j].position, 6.f, 70.f, 0.22f, ps.livery.paint.homing, 4.f, 230.f);
@@ -1777,7 +2181,54 @@ private:
         m_grab = Grab{};
     }
 
-    void dropGrab() { m_grab = Grab{}; }
+    void dropGrab() { m_grab = Grab{}; m_grabTug = { 0.f, 0.f }; }
+    sf::Vector2f m_grabTug{ 0.f, 0.f };   ///< 7.2: a held Wardog's last lunge
+
+    /// 7.2: the archetype key ("WARDOG") of enemy j, from archetype_order.
+    std::string archKey(size_t j) const {
+        if (j >= m_em->enemies.size()) return {};
+        sol::optional<sol::table> order = (*m_lua)["archetype_order"];
+        if (!order) return {};
+        return (*order)[m_em->enemies[j].archetype + 1].get_or(std::string());
+    }
+
+    /// 7.2: light enough to swing / hold: a ship of one of `kinds`, or a
+    /// destructible rock or object no bigger than maxR.
+    bool isLight(size_t j, const std::vector<std::string>& kinds, float maxR) {
+        if (j >= m_em->physics.size() || invMass(m_em->physics[j].bodyId) <= 0.f) return false;
+        BodyUserData* ud = bodyUD(m_em->physics[j].bodyId);
+        if (!ud) return false;
+        if (ud->type == BodyType::Asteroid)
+            return !m_em->healths[j].indestructible && radiusOf(j) <= maxR;
+        if (ud->type != BodyType::Enemy) return false;
+        const std::string k = archKey(j);
+        return !k.empty() && std::find(kinds.begin(), kinds.end(), k) != kinds.end();
+    }
+
+    /// 7.2: enemy j is the player's projectile for `t` seconds (DamageSystem::hurledHit).
+    void hurl(size_t j, float t) {
+        if (j >= m_em->enemies.size()) return;
+        auto& e = m_em->enemies[j];
+        if (e.hurled <= 0.f) e.hurlLast = 0;
+        e.hurled = std::max(e.hurled, t);
+    }
+
+    /// 7.2: hurled hulls count down and remember how fast they were going
+    /// BEFORE this step's impacts; a thrown one trails sparks.
+    void tickHurled(float dt) {
+        for (size_t j = 0; j < m_em->enemies.size() && j < m_em->physics.size(); ++j) {
+            auto& e = m_em->enemies[j];
+            if (e.panic > 0.f) e.panic = std::max(0.f, e.panic - dt);
+            if (e.hurled <= 0.f) continue;
+            e.hurled = std::max(0.f, e.hurled - dt);
+            if (!b2Body_IsValid(m_em->physics[j].bodyId)) { e.hurled = 0.f; continue; }
+            const b2Vec2 v = b2Body_GetLinearVelocity(m_em->physics[j].bodyId);
+            e.hurlSpeed = std::sqrt(v.x * v.x + v.y * v.y) * SCALE;
+            if (e.hurlSpeed > 300.f && std::rand() % 2 == 0)
+                m_em->particles.push_back({ m_em->transforms[j].position, sf::Vector2f(-v.x, -v.y) * (SCALE * 0.2f)
+                    + sf::Vector2f(rnd(-50.f, 50.f), rnd(-50.f, 50.f)), sf::Color(255, 200, 120, 210), 0.2f, 0.2f, rnd(2.f, 3.f) });
+        }
+    }
 
     /// A rock we threw: DamageSystem's kinetic rules (170 x tier x speed).
     void makeKinetic(size_t j) {

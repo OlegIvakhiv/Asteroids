@@ -111,6 +111,9 @@ int main() {
                 if (mw->wheel == sf::Mouse::Wheel::Vertical
                     && manager.getState() == GameState::Refit)
                     manager.getRefitSystem().onMouseWheel(mw->delta);
+                // In flight the wheel swaps the Primary loadout (like Q).
+                else if (mw->wheel == sf::Mouse::Wheel::Vertical)
+                    manager.onMouseWheel(mw->delta);
             }
             // Typed text, for the refit hangar's ship-name field. Only events
             // carry characters (with the keyboard layout applied), so it is
@@ -191,7 +194,9 @@ int main() {
         // both ran, the Enter that leaves the refit bay would ALSO be read
         // here as a menu confirm on whatever row happened to be selected.
         const GameState navState = manager.getState();
-        if (navState != GameState::Playing && navState != GameState::Refit) {
+        // The inventory screen reads its own keys and mouse, like Refit.
+        if (navState != GameState::Playing && navState != GameState::Refit
+            && navState != GameState::Inventory) {
             bool upPressed = sf::Keyboard::isKeyPressed(sf::Keyboard::Key::W)
                 || sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Up);
             bool downPressed = sf::Keyboard::isKeyPressed(sf::Keyboard::Key::S)

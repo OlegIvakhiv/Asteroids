@@ -383,31 +383,52 @@ public:
         }
         float x = 340.f;
         const float y = 196.f;
-        const auto chip = [&](const std::string& s, sf::Color c) {
+        // 7.3: faction gear wears its faction: Rakshari chips are rust with a
+        // bone rim and spikes, Void / Cultist chips violet on black.
+        enum Style { NEUTRAL, RAKSHARI, VOID };
+        const auto chip = [&](const std::string& s, sf::Color c, Style st = NEUTRAL) {
             const float w = ui::labelWidth(m_font, s, 11, 1.5f) + 14.f;
-            ui::fill(*m_window, x, y, w, 20.f, sf::Color(8, 12, 18, 210));
-            ui::fill(*m_window, x, y + 18.f, w, 2.f, c);
+            if (st == RAKSHARI) {
+                for (float sx = x + 4.f; sx < x + w - 6.f; sx += 12.f) {
+                    sf::ConvexShape t(3);
+                    t.setPoint(0, { sx, y }); t.setPoint(1, { sx + 3.f, y - 5.f }); t.setPoint(2, { sx + 6.f, y });
+                    t.setFillColor(sf::Color(230, 221, 200));
+                    m_window->draw(t);
+                }
+                ui::fill(*m_window, x - 1.f, y - 1.f, w + 2.f, 22.f, sf::Color(122, 42, 32, 235));
+                ui::fill(*m_window, x, y, w, 20.f, sf::Color(34, 12, 8, 230));
+                ui::fill(*m_window, x, y + 18.f, w, 2.f, sf::Color(230, 221, 200));
+            }
+            else if (st == VOID) {
+                ui::fill(*m_window, x - 1.f, y - 1.f, w + 2.f, 22.f, sf::Color(106, 53, 168, 220));
+                ui::fill(*m_window, x, y, w, 20.f, sf::Color(14, 6, 22, 235));
+                ui::fill(*m_window, x, y + 18.f, w, 2.f, c);
+            }
+            else {
+                ui::fill(*m_window, x, y, w, 20.f, sf::Color(8, 12, 18, 210));
+                ui::fill(*m_window, x, y + 18.f, w, 2.f, c);
+            }
             ui::label(*m_window, m_font, x + 7.f, y + 3.f, s, 11, c, 1.5f);
             x += w + 6.f;
         };
         char b[64];
         if ((f & fx::TALLY) && m_tally > 0) { std::snprintf(b, sizeof b, "TALLY +%d%%", 4 * m_tally); chip(b, ui::AMBER); }
-        if ((f & fx::TROPHY) && m_trophy > 0) { std::snprintf(b, sizeof b, "TROPHIES +%d%%", 2 * m_trophy); chip(b, sf::Color(210, 86, 43)); }
-        if ((f & fx::GLAND) && m_gland > 0) { std::snprintf(b, sizeof b, "GLAND +%d%%", 10 * m_gland); chip(b, sf::Color(220, 60, 50)); }
-        if ((f & fx::HOLLOW_HEART) && m_em->healths[pi].currentHp >= 0.4f * m_em->healths[pi].maxHp) chip("HOLLOW HEART +25%", sf::Color(190, 110, 255));
-        if (ps.corruption > 0.005f) { std::snprintf(b, sizeof b, "CORRUPTION -%.0f%% HULL", ps.corruption * 100.f); chip(b, sf::Color(170, 90, 255)); }
-        if ((f & fx::KENNEL)) { std::snprintf(b, sizeof b, "KENNEL %d/2 - %d/50", static_cast<int>(m_pups.size()), m_kennelBank); chip(b, sf::Color(210, 86, 43)); }
+        if ((f & fx::TROPHY) && m_trophy > 0) { std::snprintf(b, sizeof b, "TROPHIES +%d%%", 2 * m_trophy); chip(b, sf::Color(255, 150, 110), RAKSHARI); }
+        if ((f & fx::GLAND) && m_gland > 0) { std::snprintf(b, sizeof b, "GLAND +%d%%", 10 * m_gland); chip(b, sf::Color(255, 110, 90), RAKSHARI); }
+        if ((f & fx::HOLLOW_HEART) && m_em->healths[pi].currentHp >= 0.4f * m_em->healths[pi].maxHp) chip("HOLLOW HEART +25%", sf::Color(190, 110, 255), VOID);
+        if (ps.corruption > 0.005f) { std::snprintf(b, sizeof b, "CORRUPTION -%.0f%% HULL", ps.corruption * 100.f); chip(b, sf::Color(170, 90, 255), VOID); }
+        if ((f & fx::KENNEL)) { std::snprintf(b, sizeof b, "KENNEL %d/2 - %d/50", static_cast<int>(m_pups.size()), m_kennelBank); chip(b, sf::Color(255, 150, 110), RAKSHARI); }
         if (ps.lastBreathT > 0.f) { std::snprintf(b, sizeof b, "LAST BREATH %.1fs", ps.lastBreathT); chip(b, sf::Color(255, 240, 200)); }
         if ((f & fx::STATIC_HOARD) && ps.hoard > 0.5f) { std::snprintf(b, sizeof b, "HOARD %.0f", ps.hoard); chip(b, ui::CYAN); }
         if ((f & fx::LAST_BREATH)) chip(ps.lastBreathUsed ? "LAST BREATH SPENT" : "LAST BREATH READY", ps.lastBreathUsed ? sf::Color(110, 118, 130) : sf::Color(230, 230, 230));
         if (ps.choked) chip("CORE CHOKED", sf::Color(255, 110, 80));
-        if (f & fx::BLOODRAGE) { std::snprintf(b, sizeof b, "RAGE %.0f - STAGE %d", ps.rage, static_cast<int>(ps.rage / 25.f)); chip(b, sf::Color(230, 50, 40)); }
-        if ((f & fx::GRUDGE) && ps.grudgeHeld > 0.5f) { std::snprintf(b, sizeof b, "GRUDGE %.0f - HIT BACK", ps.grudgeHeld); chip(b, sf::Color(170, 80, 255)); }
+        // 7.3: Bloodrage has its own bar under heat; the Grudge sits on the hull bar.
+        if ((f & fx::GRUDGE) && ps.grudgeHeld > 0.5f) { std::snprintf(b, sizeof b, "GRUDGE %.0f - HIT BACK", ps.grudgeHeld); chip(b, sf::Color(236, 110, 190), VOID); }
         if (f & (fx::RAM_DRIVE | fx::BLOOD_DIVE)) {
             const bool dv = (f & fx::BLOOD_DIVE) != 0;
             const sf::Color mc = dv ? sf::Color(255, 170, 60) : sf::Color(90, 255, 230);
-            if (m_ram.cd > 0.f) { std::snprintf(b, sizeof b, "%s %.1fs", dv ? "DIVE" : "BASH", m_ram.cd); chip(b, sf::Color(120, 128, 140)); }
-            else chip(m_ram.state == Ram::IDLE ? (dv ? "BLOOD DIVE READY [LCTRL]" : "BASH READY [LCTRL]") : (dv ? "DIVING" : "BASHING"), mc);
+            if (m_ram.cd > 0.f) { std::snprintf(b, sizeof b, "%s %.1fs", dv ? "DIVE" : "BASH", m_ram.cd); chip(b, sf::Color(170, 150, 140), RAKSHARI); }
+            else chip(m_ram.state == Ram::IDLE ? (dv ? "BLOOD DIVE READY [LCTRL]" : "BASH READY [LCTRL]") : (dv ? "DIVING" : "BASHING"), mc, RAKSHARI);
         }
         if (m_msgT > 0.f) ui::label(*m_window, m_font, 340.f, y + 26.f, m_msg, 12, ui::alpha(m_msgCol, std::min(1.f, m_msgT)), 1.5f);
     }

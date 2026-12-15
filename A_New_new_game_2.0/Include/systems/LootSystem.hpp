@@ -179,7 +179,7 @@ public:
             if (!def) continue;
             const float left = life - d.age;
             if (left < 15.f && std::fmod(d.age * (2.f + 6.f * (1.f - left / 15.f)), 1.f) > 0.6f) continue;
-            const bool cons = def->slot == inv::Slot::Consumable;
+            const bool cons = def->slot == inv::Slot::Consumable || def->slot == inv::Slot::Material;
             const inv::Rarity& r = m_inv->cat->rarity(d.item.tier);
             const sf::Color c = cons ? sf::Color(20, 150, 159) : (def->rakshari() ? sf::Color(210, 86, 43) : r.color);
             const sf::Vector2f at = d.pos + sf::Vector2f(0.f, std::sin(d.age * 2.4f) * 2.5f);
@@ -259,7 +259,7 @@ private:
     void take(const Drop& d) {
         const inv::ItemDef* def = m_inv->cat->get(d.item.def);
         if (!def || !m_inv->add(d.item)) return;
-        const bool cons = def->slot == inv::Slot::Consumable;
+        const bool cons = def->slot == inv::Slot::Consumable || def->slot == inv::Slot::Material;
         const inv::Rarity& r = m_inv->cat->rarity(d.item.tier);
         Feed f;
         f.icon = def->icon;
@@ -328,7 +328,7 @@ private:
         for (int id = 0;; ++id) {
             const inv::ItemDef* d = m_inv->cat->get(id);
             if (!d) break;
-            if (d->slot == inv::Slot::Consumable) continue;
+            if (d->slot == inv::Slot::Consumable || d->slot == inv::Slot::Material) continue;
             if (tier < d->minTier || tier > d->maxTier) continue;
             const bool neutral = d->origin == "NEUTRAL" || d->origin == "STOCK";
             if (factionPick ? (d->origin != faction) : !neutral) continue;

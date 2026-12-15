@@ -294,7 +294,23 @@ public:
 
         // ====================================================================
         // 5. ENERGY REGENERATION
+        //
+        // 6.9 energy rule: while the Primary fires, regen can't outrun what the
+        // gun spends. It is capped at weapon.firing_regen_cap (0.75) x the gun's
+        // smoothed spend, so sustained fire always drains the tank, however good
+        // the gear. Stops mattering ~0.5 s after the trigger is let go.
         // ====================================================================
+        if (dt > 0.f) {
+            const float inst = playerStats.primarySpent / dt;
+            const float a = 1.f - std::exp(-dt / 0.35f);
+            playerStats.primarySpendRate += (inst - playerStats.primarySpendRate) * a;
+            playerStats.primarySpent = 0.f;
+            if (playerStats.primarySpendRate > 0.5f) {
+                sol::optional<sol::table> wt = (*m_lua)["weapon"];
+                const float cap = wt ? (*wt)["firing_regen_cap"].get_or(0.75f) : 0.75f;
+                regenRate = std::min(regenRate, cap * playerStats.primarySpendRate);
+            }
+        }
         if (!playerStats.isTurbo && playerStats.energyDrive < playerStats.maxEnergyDrive) {
             playerStats.energyDrive += regenRate * dt;
             if (playerStats.energyDrive > playerStats.maxEnergyDrive) {
@@ -314,6 +330,7 @@ public:
         // from the cursor every time the screen shakes or zooms.
         // ====================================================================
         if (playerStats.isTurbo) rotationSpeed *= 0.3f;
+        rotationSpeed *= std::clamp(playerStats.heavyTurnK, 0.2f, 1.f);   // 7.2: swinging something heavy
 
         if (recovering) {
             // Ramp the turn rate back up: the ship swings onto target rather

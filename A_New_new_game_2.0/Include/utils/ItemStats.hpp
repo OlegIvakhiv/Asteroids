@@ -222,7 +222,9 @@ namespace inv {
         case 2: std::snprintf(b, sizeof b, "%.2f", v); break;
         case 3: std::snprintf(b, sizeof b, "%.0f%%", v); break;
         case 4: std::snprintf(b, sizeof b, "%.2f S", v); break;
-        case 5: std::snprintf(b, sizeof b, "%.0f PX", v); break;
+        case 5:
+            if (v >= 1e5f) return "ENDLESS";   // 7.2: a ballistic Primary
+            std::snprintf(b, sizeof b, "%.0f PX", v); break;
         case 6: std::snprintf(b, sizeof b, "%.1f/S", v); break;
         default: std::snprintf(b, sizeof b, "x%.2f", v); break;
         }
@@ -230,6 +232,7 @@ namespace inv {
     }
     inline std::string fmtDelta(const StatLine& l, float d) {
         char b[32];
+        if (l.fmt == 5 && std::fabs(d) >= 5e4f) return d > 0.f ? "ENDLESS" : "LIMITED";   // 7.2
         switch (l.fmt) {
         case 0: case 5: std::snprintf(b, sizeof b, "%+.0f", d); break;
         case 1: case 6: std::snprintf(b, sizeof b, "%+.1f", d); break;

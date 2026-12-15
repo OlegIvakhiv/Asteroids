@@ -242,6 +242,9 @@ public:
         lastBreathFired = false;
         decoyT = 0.f;
         fxHitPts.clear();
+        staggerReqs.clear();
+        shieldEvts.clear();
+        dmgFromSet = false;
         whisperT = whisperMax = 0.f;
         playerSeenMul = 1.f;
         bountyHeat = 0.f;
@@ -410,6 +413,18 @@ public:
     float decoyT = 0.f;
     // 6.8b
     std::vector<sf::Vector2f> fxHitPts;   ///< where the player's hits landed this frame (Grave Magnet)
+    // 7.2: a tumble another system wants (Graviton pulse, a hurled hull);
+    // DamageSystem owns the stagger rules and drains this every frame.
+    struct StaggerReq { uint32_t id = 0; sf::Vector2f dir; float speed = 0.f; float severity = 0.f; };
+    std::vector<StaggerReq> staggerReqs;
+    // 7.3: where the next damagePlayer() comes from (hitFrom() before the
+    // call), so the deflector lights only the arc that took it. Events for
+    // the shield's visuals, drained by InventorySystem each frame.
+    sf::Vector2f dmgFrom;
+    bool dmgFromSet = false;
+    void hitFrom(sf::Vector2f p) { dmgFrom = p; dmgFromSet = true; }
+    struct ShieldEvt { enum Kind : uint8_t { HIT, BREAK } kind = HIT; float angle = 0.f; bool dirKnown = false; };
+    std::vector<ShieldEvt> shieldEvts;
     float whisperT = 0.f, whisperMax = 0.f; ///< Whisper Lattice: the world is slowed, the ship is not
     float playerSeenMul = 1.f;            ///< Bloodseeker Gland: enemies see the ship further
     int   runScrap = 0;
@@ -846,6 +861,8 @@ public:
   * rockets" happens. Returns the damage actually taken.
   */
     float damagePlayer(size_t playerIdx, float amount) {
+        const bool fromSet = dmgFromSet;   // 7.3: consumed by this call, whatever happens
+        dmgFromSet = false;
         if (playerIdx >= healths.size() || playerIdx >= players.size() || amount <= 0.f) return 0.f;
         if (godMode) return 0.f;   // dev cheat -- the ONE place it has to live
         auto& ps = players[playerIdx];
@@ -860,11 +877,21 @@ public:
             ps.shieldDelayT = g.shieldDelay;
             if (ps.shield > 0.f) {
                 ps.shieldHitFlash = 0.18f;
-                if (raw <= ps.shield) { ps.shield -= raw; return 0.f; }
+                // 7.3: the side it came from lights up (random when unknown)
+                ShieldEvt ev;
+                ev.dirKnown = fromSet && playerIdx < transforms.size();
+                if (ev.dirKnown) {
+                    const sf::Vector2f d = dmgFrom - transforms[playerIdx].position;
+                    ev.angle = std::atan2(d.y, d.x);
+                }
+                else ev.angle = static_cast<float>(std::rand() % 628) / 100.f;
+                if (raw <= ps.shield) { ps.shield -= raw; shieldEvts.push_back(ev); return 0.f; }
                 raw = (raw - ps.shield) * g.shieldOverflow;
                 ps.shield = 0.f;
                 ps.shieldBreakFlash = 0.6f;
                 if (g.shieldKind == 1) ps.shieldBreakT = g.shieldBreak;
+                ev.kind = ShieldEvt::BREAK;
+                shieldEvts.push_back(ev);
                 sfxUi("player.shield.break", 0.9f);
             }
         }

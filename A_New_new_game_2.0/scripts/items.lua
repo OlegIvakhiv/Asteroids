@@ -23,6 +23,17 @@ inventory = {
     heavy_heavy   = { distance = 0.85, duration = 1.15, recovery = 1.40, iframes = 0.80 },
     swap_delay    = 0.45,        -- s the Primary can't fire after a loadout swap
     craft_time    = 0.8,         -- s the fabricator takes per item (CRAFT slide-out)
+    hover_delay   = 1.0,         -- 7.0: s the mouse rests on an item before its holographic card opens
+    -- 7.0: SCRAP (RMB menu). Gear breaks into scrap plus a material, by tier
+    -- (Grey..Purple). The material comes from the item's `salvage = "..."`,
+    -- else its type: plating, cores and ballistic / explosive / utility guns
+    -- give Alloy; deflectors, rigs and energy guns give Circuits; Void gear
+    -- gives Void residue. A Purple item also gives 1 Void residue.
+    -- A material scraps for its own `value` in scrap.
+    salvage = {
+        scrap     = { 6, 12, 22, 40, 65 },
+        materials = { 1, 1, 2, 3, 4 },
+    },
     -- Deflector shields (6.4). The shield soaks the raw hit (plating
     -- resistance is for the hull). A hit bigger than what's left pops it and
     -- the rest reaches the hull x shield_overflow.
@@ -239,7 +250,7 @@ items = {
                            stats = { thrust = 10, turbo_drain_cut = -10, regen = -5 },
                            line = "A cyan BASH on its own key (LCtrl / Mouse 4).",
                            desc = "The Rakshari bash, yours: LCtrl winds up a cyan crescent at the prow, then lunges. The lunge steers onto a ship in front of you; the hit does 120 (melee), stuns 1 s, rips out barbs, and you stop, bounce back and get 0.4 s of i-frames. Smashes small rocks. 30 energy, 3 s cooldown." },
-    blood_dive_drive   = { name = "BLOOD DIVE DRIVE",   slot = "core", origin = "RAKSHARI", load = 8, tiers = { 4, 5 }, stats_at = 4, icon = "ganked_ram_drive",
+    blood_dive_drive   = { name = "BLOOD DIVE DRIVE",   slot = "core", origin = "RAKSHARI", load = 8, tiers = { 4, 5 }, stats_at = 4,
                            stats = { thrust = 12, turbo_drain_cut = -10, regen = -5 },
                            line = "The Berserker's 3x ram combo on its own key (LCtrl / Mouse 4).",
                            desc = "The Berserker's chained ram, yours: LCtrl winds up the amber glow and lane, then charges; it re-aims at your cursor and charges again, three times. Each link hits every ship in its path for 70 (melee), stuns, shoves and rips out barbs; impact i-frames on every hit. Smashes small rocks. 40 energy, 5 s cooldown." },
@@ -251,12 +262,12 @@ items = {
                            desc = "The default primary. No spread, no gimmick. A purple one is a real endgame pick." },
     twin_autocannon    = { name = "TWIN AUTOCANNON",    slot = "primary", origin = "NEUTRAL", load = 3,
                            weapon = { kind = "bullet", damage = 11, interval = 0.08, energy = 3, heat = 3, speed = 950, life = 1.0, spread = 4, knockback = 12, look = "tracer" },
-                           specs = { {"DAMAGE","11"}, {"INTERVAL","0.08 S"}, {"ENERGY / SHOT","3"}, {"HEAT / SHOT","3"}, {"RANGE","~950 PX"} },
-                           line = "Spray: low damage, very high rate.", desc = "Spray and pray. 4 degree spread, low damage, very high rate. About 950 px." },
+                           specs = { {"DAMAGE","11"}, {"INTERVAL","0.08 S"}, {"ENERGY / SHOT","3"}, {"HEAT / SHOT","3"}, {"RANGE","ENDLESS"} },
+                           line = "Spray: low damage, very high rate.", desc = "Spray and pray. 4 degree spread, low damage, very high rate. Rounds fly until they leave the screen." },
     flak_scatter       = { name = "FLAK SCATTER",       slot = "primary", origin = "NEUTRAL", load = 4,
                            weapon = { kind = "pellets", pellets = 9, damage = 9, interval = 0.50, energy = 10, heat = 12, speed = 900, life = 0.55, cone = 22, knockback = 22, look = "pellet" },
-                           specs = { {"DAMAGE","9 x 9"}, {"INTERVAL","0.50 S"}, {"ENERGY / SHOT","10"}, {"HEAT / SHOT","12"}, {"RANGE","~500 PX"} },
-                           line = "Basic shotgun, 22 degree fan.", desc = "A basic shotgun: 22 degree fan, about 500 px. Short reach, big damage up close." },
+                           specs = { {"DAMAGE","9 x 9"}, {"INTERVAL","0.50 S"}, {"ENERGY / SHOT","10"}, {"HEAT / SHOT","12"}, {"RANGE","ENDLESS"} },
+                           line = "Basic shotgun, 22 degree fan.", desc = "A basic shotgun: 22 degree fan. Pellets fly until they leave the screen, but the fan spreads: big damage up close." },
     breacher_slug      = { name = "BREACHER SLUG",      slot = "primary", origin = "NEUTRAL", load = 5,
                            weapon = { kind = "bullet", damage = 70, interval = 0.70, energy = 10, heat = 14, speed = 1800, life = 0.8, stun = 0.35, knockback = 480, look = "slug", no_yaw = true },
                            specs = { {"DAMAGE","70"}, {"INTERVAL","0.70 S"}, {"ENERGY / SHOT","10"}, {"HEAT / SHOT","14"}, {"SPEED","1800 PX/S"} },
@@ -266,7 +277,8 @@ items = {
                            specs = { {"DAMAGE","30 + 20 BLAST"}, {"INTERVAL","0.50 S"}, {"ENERGY / SHOT","10"}, {"HEAT / SHOT","10"} },
                            line = "Homing rockets.", desc = "Homing rockets on the Maniac's rocket logic: fuse and contact blast." },
     arc_caster         = { name = "ARC CASTER",         slot = "primary", origin = "NEUTRAL", load = 3,
-                           weapon = { kind = "arc", damage = 24, interval = 0.40, energy = 9, heat = 9, speed = 900, life = 1.2, width = 140, width_end = 240, knockback = 50 },
+                           weapon = { kind = "arc", damage = 24, interval = 0.40, energy = 9, heat = 9, speed = 900, life = 1.2, width = 140, width_end = 240, knockback = 50,
+                                      orb_time = 0.12, orb_width = 14 },   -- 7.2: leaves the gun as a 14 px orb, opens into the arc over 0.12 s
                            specs = { {"DAMAGE","24"}, {"INTERVAL","0.40 S"}, {"ENERGY / SHOT","9"}, {"HEAT / SHOT","9"}, {"RANGE","~1080 PX"} },
                            line = "Crescent wave through everything. Anti-horde.", desc = "A crescent energy wave that widens from 140 to 240 px as it flies, passes through everything and hits each target once. The zone-clearer." },
     chain_coil         = { name = "CHAIN COIL",         slot = "primary", origin = "NEUTRAL", load = 3,
@@ -279,10 +291,11 @@ items = {
                            line = "Flamethrower; burn stacks.", desc = "A short flame stream. Burn stacks to 3 and melts tanky targets. Sets off magma rocks." },
     cutter_beam        = { name = "CUTTER BEAM",        slot = "primary", origin = "NEUTRAL", load = 5,
                            weapon = { kind = "beam", dps = 40, dps_max = 140, ramp = 2.5, range = 1100, heat_per_s = 35, energy_per_s = 16, width = 6, tick = 0.1,
-                                        ramp_grace = 0.3, ramp_decay = 0.25, ramp_decay_step = 0.25, magnet = 3 },
+                                        ramp_grace = 0.3, ramp_decay = 0.25, ramp_decay_step = 0.25, magnet = 3,
+                                        focus = 70 },   -- 7.2: two or more guns: their beams meet this far ahead, then go on as one
                            specs = { {"DAMAGE","40 -> 140/S"}, {"RANGE","1100 PX"}, {"HEAT","35/S"} },
                            line = "Beam; damage ramps x3.5 on one target.", desc = "A long beam, 1100 px. Damage ramps x3.5 over 2.5 s on one target. Slip off and it decays instead of resetting; it bends slightly toward the target it's ramping on." },
-    void_needler       = { name = "VOID NEEDLER",       slot = "primary", origin = "NEUTRAL", load = 2,
+    void_needler       = { name = "VOID NEEDLER",       slot = "primary", origin = "NEUTRAL", load = 2, salvage = "material_void_residue",
                            weapon = { kind = "needle", damage = 12, interval = 0.15, energy = 5, heat = 4, speed = 900, life = 1.5, burst = 20, burst_delay = 1.0, tear_count = 5, tear_damage = 60, tear_radius = 110 },
                            specs = { {"DAMAGE","12 + 20 BURST"}, {"INTERVAL","0.15 S"} },
                            line = "Sticky needles; 5 open a Void tear. Corrupts.", desc = "Needles stick and burst after 1 s. Five on one target open a Void tear. Void-touched: while fitted, corruption eats 1% of max hull every 10 s (down to 40%). Only a Corruption Disruptor clears it." },
@@ -292,9 +305,9 @@ items = {
                            line = "+10% damage per 100 scrap carried.", desc = "Damage +10% per 100 scrap you carry, up to +60%. Hoard and hit hard." },
     gutter_flak        = { name = "GUTTER FLAK",        slot = "primary", origin = "RAKSHARI", load = 7, tiers = { 4, 5 }, stats_at = 4,
                            weapon = { kind = "pellets", pellets = 10, damage = 10, interval = 0.55, energy = 8, heat = 16, charged_heat = 26, speed = 900, life = 0.55, cone = 26, knockback = 26, look = "scrap",
-                                      charge = 0.5, charge_damage = 0.6, charge_range = 0.5, ricochet = 1, auto_charge = true },
-                           specs = { {"DAMAGE","10 x 10"}, {"INTERVAL","0.55 S"}, {"CHARGED","+60% DMG, RICOCHET"} },
-                           line = "Tap: a shotgun blast. Hold: charged blasts, again and again.", desc = "A tap fires a plain blast, about 500 px. Hold fire and it charges for 0.5 s and fires itself at full charge, again and again: hot pellets, +60% damage, +50% reach, and each ricochets once into the next target." },
+                                      charge = 0.5, charge_damage = 0.6, ricochet = 1, ricochet_damage = 0.3, auto_charge = true },
+                           specs = { {"DAMAGE","10 x 10"}, {"INTERVAL","0.55 S"}, {"CHARGED","+60% DMG, RICOCHET 30%"} },
+                           line = "Tap: a shotgun blast. Hold: charged blasts, again and again.", desc = "A tap fires a plain blast. Hold fire and it charges for 0.5 s and fires itself at full charge, again and again: hot pellets, +60% damage, and every pellet that lands ricochets once in a random direction for 30% of its damage. Pellets fly until they leave the screen." },
 
     -- ---- HEAVY (RMB) ----
     rift_bolt          = { name = "RIFT BOLT",          slot = "heavy", origin = "STOCK", load = 0, stock = true,
@@ -309,15 +322,27 @@ items = {
                            specs = { {"DAMAGE","90 AOE EACH"}, {"CHARGES","3"} },
                            line = "Plant up to 3, detonate together.", desc = "Hold RMB to throw a charge; it sticks to ships, rocks and wrecks. Tap RMB to set them all off. Throwing a 4th sets the 3 off and starts a new set." },
     grapple_harpoon    = { name = "GRAPPLE HARPOON",    slot = "heavy", origin = "NEUTRAL", load = 5,
-                           weapon = { kind = "grapple", damage = 15, cooldown = 1.5, energy = 10, heat = 6, speed = 1500, range = 560, reel = 480, min_length = 70, max_hold = 10, tap = 0.22,
-                                      swing_max = 1400, detach = 60 },
-                           specs = { {"DAMAGE","15"}, {"COOLDOWN","1.5 S"}, {"SWING","UP TO 1400 PX/S"} },
-                           line = "Hook it, swing it like a wrecking ball, let go.", desc = "Hook anything; mass decides who moves. Hold RMB to reel in (it lets go by itself once it's close). Not reeling, the chain is locked: fly round and the thing swings round you, and a fast-swung rock smashes what it hits. Tap RMB to let go: it flies on with the speed it had." },
+                           weapon = { kind = "grapple", damage = 15, cooldown = 1.5, energy = 10, heat = 6, speed = 1500, range = 560, reel = 480, min_length = 70, max_hold = 10,
+                                      swing_max = 1400, detach = 60,
+                                      -- 7.2: the SWING. These are light enough to swing round the ship; anything
+                                      -- else is heavy (hold RMB to reel, mass decides who moves).
+                                      swing_kinds = { "WARDOG", "RAIDER", "MANIAC", "BERSERKER" }, swing_max_radius = 30,
+                                      swing_length = 150,   -- px past its hull, off the nose
+                                      swing_accel = 5200,   -- px/s^2 at most (less for heavier loads): the lag that makes it whip
+                                      swing_drag = 0.35,    -- share of the speed you give it that pushes the ship back
+                                      swing_turn = 0.6,     -- how much a heavy load slows the turn
+                                      throw_boost = 1.25,   -- the throw: its swing speed x this (capped at swing_max)
+                                      hurl_time = 1.4 },    -- a thrown ship is a projectile this long
+                           specs = { {"DAMAGE","15 + IMPACT"}, {"COOLDOWN","1.5 S"}, {"THROW","UP TO 1400 PX/S"} },
+                           line = "Hook it, spin it round, sling it.", desc = "Hold RMB to fire the hook and keep hold. A small ship (Wardog, Raider, Maniac, Berserker) or a small or medium rock is swung on the chain: turn the ship and it whips round you; let go of RMB and it's slung off at the speed you spun it. Whatever it slams into takes damage by its speed, and so does it. Anything bigger: holding reels in, mass decides who moves, letting go unhooks." },
     graviton_manipulator = { name = "GRAVITON MANIPULATOR", slot = "heavy", origin = "NEUTRAL", load = 6,
                            weapon = { kind = "graviton", grab_range = 250, grab_cone = 60, max_radius = 30, hold_distance = 40, drain = 8, energy = 15, heat = 20, launch = 1400, cooldown = 1.0,
-                                      pulse_damage = 20, pulse_radius = 200, pulse_knockback = 900, pulse_charge = 0.5, pulse_energy = 15 },
-                           specs = { {"DAMAGE","KINETIC"}, {"LAUNCH","1400 PX/S"}, {"PULSE","20, 200 PX"} },
-                           line = "Gravity gun: hold a rock or rocket, launch it; or a pulse.", desc = "Hold RMB to grab a small or medium rock (or a live enemy rocket) within 250 px and hold it as a shield; let go to launch it at 1400 px/s. Nothing to grab: holding RMB charges a pulse that goes off on release, shoving everything round you, even big hulls a little, and breaking any bash or ram it catches." },
+                                      grab_kinds = { "WARDOG" },   -- 7.2: ships it can hold (they panic: panic_drain x the drain)
+                                      panic_drain = 1.6, hurl_time = 1.4,
+                                      pulse_damage = 20, pulse_radius = 300, pulse_knockback = 1500, pulse_charge = 0.5, pulse_energy = 15,
+                                      pulse_stagger = 0.6 },       -- 7.2: tumble severity at full charge (stagger_resist still applies)
+                           specs = { {"DAMAGE","KINETIC"}, {"LAUNCH","1400 PX/S"}, {"PULSE","20, 300 PX, STAGGER"} },
+                           line = "Gravity gun: hold a rock, a rocket or a Wardog, launch it; or a pulse.", desc = "Hold RMB to grab a small or medium rock, a live enemy rocket or a Wardog within 250 px and hold it as a shield (a Wardog thrashes to get free and costs more to hold); let go to launch it at 1400 px/s. A flung Wardog damages whatever it hits by its speed. Nothing to grab: holding RMB charges a pulse that goes off on release, knocking every ship round you into a tumble and shoving even big hulls, breaking any bash or ram it catches." },
     barb_thrower       = { name = "BARB THROWER",       slot = "heavy", origin = "RAKSHARI", load = 6, tiers = { 4, 5 }, stats_at = 4,
                            weapon = { kind = "barb", damage = 10, count = 3, spread = 12, speed = 1000, life = 0.7, energy = 12, heat = 10, cooldown = 1.2, per_barb = 0.10, rip = 25, max_barbs = 9 },
                            specs = { {"DAMAGE","3 x 10"}, {"PER BARB","+10% MELEE TAKEN"}, {"RIP","25 EACH"} },
@@ -349,8 +374,8 @@ items = {
     grave_magnet       = { name = "GRAVE MAGNET",      slot = "rig", origin = "NEUTRAL", load = 1, bonus_family = "magnet_coil", tiers = { 4, 5 }, line = "Stronger magnet; 15% of hits rip 1-2 scrap loose." },
     last_breath_relay  = { name = "LAST BREATH RELAY", slot = "rig", origin = "NEUTRAL", load = 1, bonus_family = "bulkhead_brace", tiers = { 4, 5 }, line = "First lethal hit leaves 1 HP, then 5 s untouchable: endless energy, no heat. Once per level." },
     combine_black_box  = { name = "COMBINE BLACK BOX", slot = "rig", origin = "NEUTRAL", load = 1, bonus_family = "hunters_charm", tiers = { 5, 5 }, line = "On death one fitted item returns to the Hub." },
-    whisper_lattice    = { name = "WHISPER LATTICE",   slot = "rig", origin = "NEUTRAL", load = 1, bonus_family = "reflex_loom", tiers = { 5, 5 }, line = "Every dodge slows the world 0.5-1 s; you stay at full speed. Corrupts." },
-    hollow_heart       = { name = "HOLLOW HEART",      slot = "rig", origin = "NEUTRAL", load = 1, bonus_family = "bulkhead_brace", tiers = { 5, 5 }, line = "+25% damage while hull is at 40% or more; max HP -15%.",
+    whisper_lattice    = { name = "WHISPER LATTICE",   slot = "rig", origin = "NEUTRAL", load = 1, salvage = "material_void_residue", bonus_family = "reflex_loom", tiers = { 5, 5 }, line = "Every dodge slows the world 0.5-1 s; you stay at full speed. Corrupts." },
+    hollow_heart       = { name = "HOLLOW HEART",      slot = "rig", origin = "NEUTRAL", load = 1, salvage = "material_void_residue", bonus_family = "bulkhead_brace", tiers = { 5, 5 }, line = "+25% damage while hull is at 40% or more; max HP -15%.",
                            stats = { hull = -15 }, stats_at = 5 },
     trophy_rig         = { name = "TROPHY RIG",        slot = "rig", origin = "RAKSHARI", load = 1, bonus_family = "ram_brace", tiers = { 4, 5 }, line = "Parry, kinetic and melee kills: +2% fire rate and thrust each (max 5). Lost on the next level or after 1 min out of HUNT." },
     bloodseeker_gland  = { name = "BLOODSEEKER GLAND", slot = "rig", origin = "RAKSHARI", load = 1, bonus_family = "ram_brace", tiers = { 4, 5 }, line = "+10% damage per enemy within 1000 px (max 30%). +10% heat; enemies see you further." },
@@ -367,16 +392,29 @@ items = {
                      line = "Half your energy back, then faster energy regen.",
                      desc = "Restores half the energy pool at once, then energy regen x1.6 for 8 s." },
     -- 6.8b
-    coolant_flask = { name = "COOLANT FLASK",    slot = "consumable", origin = "COMBINE", load = 0, stack = 3, craft = 80, icon = "rig_coolant_loop",
+    coolant_flask = { name = "COOLANT FLASK",    slot = "consumable", origin = "COMBINE", load = 0, stack = 3, craft = 80,
                      line = "Dumps all the heat at once, even under COOLANT LOCK.",
                      desc = "Dumps all weapon heat at once, even with the guns locked. No Overdrive: that stays the vent's reward." },
-    corruption_disruptor = { name = "CORRUPTION DISRUPTOR", slot = "consumable", origin = "COMBINE", load = 0, stack = 2, craft = 160, icon = "whisper_lattice",
+    corruption_disruptor = { name = "CORRUPTION DISRUPTOR", slot = "consumable", origin = "COMBINE", load = 0, stack = 2, craft = 160,
                      line = "Clears the Void's corruption: your max hull comes back.",
                      desc = "Void gear (the Void Needler, the Whisper Lattice) corrupts the pilot while it's fitted: max hull shrinks 1% every 10 s, down to 40%. This clears all of it. Nothing else does." },
     drone_worker = { name = "DRONE WORKER",       slot = "consumable", origin = "COMBINE", load = 0, stack = 3, craft = 200,
                      heal = 0.35, heal_time = 6.0,
                      line = "A faster heal that doesn't slow you down.",
                      desc = "A small repair drone circles the ship and mends 35% of max hull over 6 s. You keep flying and fighting. Hits don't stop it." },
+
+    -- ===== MATERIALS (7.0) =====================================================
+    -- What SCRAP gives besides scrap. No use yet: kept for the crafting to come.
+    -- They stack in the hold, never drop as loot, and scrap for `value` each.
+    material_alloy        = { name = "SCRAP ALLOY",       slot = "material", origin = "NEUTRAL", load = 0, stack = 20, tiers = { 1, 1 }, value = 4,
+                     line = "Cut and pressed hull metal. Kept for crafting.",
+                     desc = "What plating, cores and the ballistic, explosive and utility guns break down into. It does nothing yet: crafting will use it. Scrap it for 4 scrap each." },
+    material_circuits     = { name = "SALVAGED CIRCUITS", slot = "material", origin = "NEUTRAL", load = 0, stack = 20, tiers = { 1, 1 }, value = 6,
+                     line = "Boards, coils and emitter cores. Kept for crafting.",
+                     desc = "What deflectors, rigs and the energy guns break down into. It does nothing yet: crafting will use it. Scrap it for 6 scrap each." },
+    material_void_residue = { name = "VOID RESIDUE",      slot = "material", origin = "NEUTRAL", load = 0, stack = 20, tiers = { 1, 1 }, value = 10,
+                     line = "Something that shouldn't stay still. Kept for crafting.",
+                     desc = "What Void gear and every Void-touched (Purple) item leave behind. It does nothing yet: crafting will use it. Scrap it for 10 scrap each." },
 }
 
 -- Dev menu: STOCK THE HOLD. A mixed hold for testing the screen.

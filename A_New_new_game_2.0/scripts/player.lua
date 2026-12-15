@@ -245,6 +245,11 @@ weapon = {
     -- negative) x this. 1 = all of it, 0 = off.
     inherit_velocity = 1.0,
 
+    -- 6.9 energy rule: while the Primary fires, energy regen is capped at this
+    -- x what the gun spends per second, so no kit can fire forever on energy.
+    -- 1.0 = break-even, lower = sustained fire always drains the tank.
+    firing_regen_cap = 0.75,
+
     -- ===== NORMAL FIRE (much longer before overheat) =====
     shot_energy_cost = 6.0,
     shot_heat        = 5.0,    -- was 9.0 -> 20 shots / 4.0s instead of 11 / 2.2s
@@ -322,6 +327,15 @@ weapon = {
     dodge_punish_chance     = 45.0,
     dodge_punish_min_damage = 40.0,  -- basic shots (25) never trigger it
     dodge_punish_knockback  = 320.0, -- was 700
+
+    -- ===== HURLED SHIPS (7.2: Grapple swing-throw, Graviton fling) =====
+    -- A thrown hull hits whatever it slams into for
+    -- hurl_damage x (speed / 600, 0.4..2.2) x your kinetic rolls; it takes
+    -- hurl_self_share of that itself. The target tumbles.
+    hurl_damage     = 70.0,
+    hurl_min_speed  = 260.0,   -- px/s: slower than this is a bump, not a hit
+    hurl_self_share = 0.5,
+    hurl_knockback  = 700.0,
 }
 
 -- ===== KINETIC WEAPONS (parry-launched and rift-hijacked rocks) =====

@@ -131,32 +131,13 @@ public:
             /*segment*/ 25.f / std::max(1.f, hp.maxHp),
             /*iframe*/ hp.invulTimer > 0.f);
         if (corrupt > 0.002f) drawCorruption(x + liveW, y, 260.f - liveW, 22.f);
+        // 7.3: the Grudge Engine's held damage sits ON the hull it will take:
+        // a pulsing pink-violet stretch, motes rising off it.
+        if ((ps.fx & fx::GRUDGE) && ps.grudgeHeld > 0.5f) drawGrudge(x, y, liveW, hpRatio, ps.grudgeHeld / std::max(1.f, hp.maxHp), dt);
+        // 7.3: the deflector is a half-height bar over the hull bar's top half.
+        if (ps.gear.shieldKind != 0 && ps.gear.shieldCap > 0.f) drawShieldOverlay(x, y, liveW, ps, dt);
+        else m_lastShield = -1.f;
         y += 30.f;
-
-        // ---- Deflector shield (6.4): a strip under the hull bar ----
-        // Cyan = a regenerating shield, bronze = the Scrap Bulwark. White
-        // flash on a soaked hit; popped, it blinks red until break recovery
-        // ends. The number is what's left.
-        if (ps.gear.shieldKind != 0 && ps.gear.shieldCap > 0.f) {
-            const float sr = clamp01(ps.shield / ps.gear.shieldCap);
-            const bool bulwark = ps.gear.shieldKind == 2;
-            const sf::Color base = bulwark ? sf::Color(214, 150, 92) : sf::Color(90, 210, 255);
-            sf::Color sc = (ps.shieldHitFlash > 0.f) ? sf::Color(240, 252, 255) : base;
-            if (!bulwark && ps.shieldDelayT > 0.f && sr < 0.999f) sc.a = 170;   // waiting to regen
-            quad(x, y - 3.f, 260.f, 7.f, sf::Color(14, 26, 34, 220), 5.f);
-            if (sr > 0.001f) quad(x, y - 3.f, 260.f * sr, 7.f, sc, 5.f);
-            if (ps.shield <= 0.f && (ps.shieldBreakT > 0.f || ps.shieldBreakFlash > 0.f)) {
-                const float f = 0.5f + 0.5f * std::sin(m_time * 14.f);
-                quad(x, y - 3.f, 260.f, 7.f, sf::Color(255, 60, 40, static_cast<uint8_t>(60 + 90 * f)), 5.f);
-            }
-            if (m_font) {
-                char sb[24];
-                std::snprintf(sb, sizeof sb, "%.0f", std::ceil(ps.shield));
-                ui::label(*m_window, m_font, x + 270.f, y - 7.f, sb, 11,
-                    ps.shield <= 0.f ? sf::Color(255, 110, 90) : base);
-            }
-            y += 10.f;
-        }
 
         // ---- Poise: thin amber strip under the hull bar, only if the class has any ----
         // White when it just absorbed a hit, red when it just broke. Reading it
@@ -168,8 +149,11 @@ public:
             sf::Color pc = (ps.poiseBreakFlash > 0.f) ? pulse(sf::Color(255, 60, 40), sf::Color(255, 180, 160), 14.f)
                 : (ps.poiseHitFlash > 0.f) ? sf::Color(255, 245, 220)
                 : sf::Color(255, 185, 40);
+            // 7.3: segmented, a little stud at the front: it reads as armour you wear down
             quad(x, y - 3.f, 260.f, 5.f, sf::Color(30, 24, 14, 220), 5.f);
             quad(x, y - 3.f, 260.f * pr, 5.f, pc, 5.f);
+            for (int k = 1; k < 10; ++k) quad(x + 26.f * k, y - 3.f, 2.f, 5.f, sf::Color(30, 24, 14, 230), 5.f);
+            quad(x - 9.f, y - 4.f, 6.f, 7.f, pc, 3.f);
             y += 8.f;
         }
 
@@ -225,20 +209,7 @@ public:
         }
         y += 20.f;
 
-        // ---- Rift readiness: thin violet strip, fills as the cooldown runs ----
-        // The heavy attack is gated by time now; the player needs to SEE when.
-        {
-            const float cdMax = std::max(0.001f, ps.riftCooldownMax);
-            const float ready = (ps.riftCooldown > 0.f) ? clamp01(1.f - ps.riftCooldown / cdMax) : 1.f;
-            const bool full = ready >= 1.f;
-            const sf::Color violet = full
-                ? pulse(sf::Color(175, 95, 255), sf::Color(215, 170, 255), 3.f)
-                : sf::Color(95, 55, 140);
-            m_layout.rift = { { x, y - 4.f }, { 264.f, 4.f } };
-            quad(x, y - 4.f, 260.f, 4.f, sf::Color(20, 16, 30, 220), 4.f);
-            quad(x, y - 4.f, 260.f * ready, 4.f, violet, 4.f);
-        }
-        y += 6.f;
+        y += 2.f;
 
         // ================================================================
         // WEAPON HEAT / VENT QTE � unified widget
@@ -252,7 +223,17 @@ public:
         const float bw = 260.f, bh = 13.f;
         m_layout.heat = { { x - 3.f, y - 3.f }, { bw + 6.f, bh + 6.f } };
         drawHeatWidget(x, y, bw, bh, ps, false);
-        y += bh + 13.f;
+        y += bh + 10.f;
+
+        // ---- 7.3: the Heavy meter, under heat: charge while it charges,
+        //      the cooldown filling after, a pulse when it's ready ----
+        drawHeavyMeter(x, y, ps);
+        y += 16.f;
+        m_em->players[idx].heavyChargeU = -1.f;   // writers set it again next frame
+
+        // ---- 7.3: Bloodrage, a Rakshari-styled bar of four stages ----
+        if (ps.fx & fx::BLOODRAGE) { drawRage(x, y, ps); y += 24.f; }
+        y += 2.f;
 
         {
             const sf::Vector2f vs = m_window->getView().getSize();
@@ -274,6 +255,7 @@ public:
         // ================================================================
         // Only in a run: the Doctrine's shadow worlds have no CruiseSystem.
         if (m_level && m_level->active) drawMode(x, y, ps);
+        tickBits(dt);   // 7.3: HUD sparks, scrap and motes
     }
 
 private:
@@ -289,6 +271,157 @@ private:
         s.setPoint(3, { px,            py + h });
         s.setFillColor(c);
         m_window->draw(s);
+    }
+
+    // ========================================================================
+    // 7.3: SHIELD OVERLAY, BULWARK, GRUDGE, HEAVY METER, RAGE
+    // ========================================================================
+    struct Bit { sf::Vector2f p, v; sf::Color c; float t, life, s, g; };
+    std::vector<Bit> m_bits;          ///< HUD-only sparks, scrap and motes
+    float m_lastShield = -1.f;
+    float m_weldFlash = 0.f;
+
+    static float frand(float a, float b) { return a + (b - a) * (std::rand() % 1000) / 1000.f; }
+
+    void tickBits(float dt) {
+        for (size_t i = m_bits.size(); i-- > 0;) {
+            Bit& b = m_bits[i];
+            b.t += dt;
+            if (b.t >= b.life) { m_bits[i] = m_bits.back(); m_bits.pop_back(); continue; }
+            b.v.y += b.g * dt;
+            b.p += b.v * dt;
+            const float a = 1.f - b.t / b.life;
+            sf::Color c = b.c; c.a = static_cast<uint8_t>(c.a * a);
+            quad(b.p.x, b.p.y, b.s, b.s, c, 0.f);
+        }
+    }
+
+    void drawShieldOverlay(float x, float y, float w, const PlayerComponent& ps, float dt) {
+        const float sr = clamp01(ps.shield / ps.gear.shieldCap);
+        const bool bulwark = ps.gear.shieldKind == 2;
+        const float h = 11.f;                            // the top half of the 22 px hull bar
+        const float sw = w * sr;
+        // weld sparks when the Bulwark takes scrap; scrap falling off when it breaks
+        if (m_lastShield >= 0.f) {
+            if (bulwark && ps.shield > m_lastShield + 0.01f) {
+                m_weldFlash = 0.25f;
+                for (int k = 0; k < 7; ++k)
+                    m_bits.push_back({ { x + sw + 10.f, y + frand(0.f, h) }, { frand(-60.f, 90.f), frand(-120.f, -20.f) }, k % 2 ? sf::Color(255, 214, 0) : sf::Color(255, 246, 200), 0.f, 0.3f, 2.f, 260.f });
+            }
+            if (ps.shield <= 0.f && m_lastShield > 0.f) {
+                const float lw = w * clamp01(m_lastShield / ps.gear.shieldCap);
+                for (int k = 0; k < (bulwark ? 18 : 12); ++k) {
+                    const sf::Color c = bulwark ? (k % 3 ? sf::Color(156, 74, 38) : sf::Color(125, 140, 162)) : sf::Color(140, 240, 255);
+                    m_bits.push_back({ { x + 10.f + frand(0.f, lw), y + frand(0.f, h) }, { frand(-50.f, 50.f), frand(-90.f, 10.f) }, c, 0.f, frand(0.5f, 0.9f), bulwark ? frand(3.f, 5.f) : 2.f, 420.f });
+                }
+            }
+        }
+        m_lastShield = ps.shield;
+        if (m_weldFlash > 0.f) m_weldFlash -= dt;
+        if (!bulwark) {
+            // faded cyan, half see-through: the hull and the corruption stay readable
+            sf::Color c(90, 220, 255, 120);
+            if (ps.shieldDelayT > 0.f && sr < 0.999f) c.a = 80;
+            if (ps.shieldHitFlash > 0.f) c = sf::Color(235, 252, 255, 190);
+            if (sr > 0.001f) {
+                quad(x, y, sw, h, c);
+                quad(x, y, sw, 2.f, sf::Color(184, 248, 255, 200), 12.f);
+            }
+        }
+        else if (sr > 0.001f) {
+            // welded scrap: rust and steel plates, dark seams, rivets
+            for (float px = 0.f; px < sw; px += 22.f) {
+                const float pw = std::min(22.f, sw - px);
+                const int k = static_cast<int>(px / 22.f);
+                const sf::Color pc = (k % 3 == 1) ? sf::Color(110, 120, 136, 215) : sf::Color(150, 72, 40, 215);
+                quad(x + px, y, pw, h, pc);
+                quad(x + px, y, pw, 2.f, sf::Color(200, 120, 80, 180), 12.f);
+                quad(x + px + pw - 1.f, y, 2.f, h, sf::Color(40, 20, 14, 230), 12.f);
+                quad(x + px + 4.f + 12.f * (1.f - 0.5f), y + 4.f, 2.f, 2.f, sf::Color(230, 221, 200, 220), 0.f);
+            }
+            if (m_weldFlash > 0.f)
+                quad(x + sw - 6.f, y - 1.f, 8.f, h + 2.f, sf::Color(255, 230, 150, static_cast<uint8_t>(230 * m_weldFlash / 0.25f)));
+        }
+        if (ps.shield <= 0.f && (ps.shieldBreakT > 0.f || ps.shieldBreakFlash > 0.f)) {
+            const float f = 0.5f + 0.5f * std::sin(m_time * 14.f);
+            quad(x, y, w, 2.f, sf::Color(255, 60, 40, static_cast<uint8_t>(80 + 120 * f)), 12.f);
+        }
+        if (m_font) {
+            char sb[24];
+            std::snprintf(sb, sizeof sb, "%.0f", std::ceil(ps.shield));
+            const sf::Color lc = ps.shield <= 0.f ? sf::Color(255, 110, 90) : bulwark ? sf::Color(214, 150, 92) : sf::Color(120, 225, 255);
+            ui::label(*m_window, m_font, x + 284.f, y - 2.f, sb, 11, lc);
+        }
+    }
+
+    void drawGrudge(float x, float y, float w, float hpRatio, float heldFrac, float dt) {
+        const float x1 = w * hpRatio, x0 = w * std::max(0.f, hpRatio - heldFrac);
+        if (x1 - x0 < 1.f) return;
+        const float f = 0.5f + 0.5f * std::sin(m_time * 7.f);
+        quad(x + x0, y, x1 - x0, 22.f, sf::Color(static_cast<uint8_t>(190 + 50 * f), 70, static_cast<uint8_t>(170 + 60 * f), 235));
+        quad(x + x0, y, x1 - x0, 6.f, sf::Color(255, 170, 230, 170));
+        if (std::rand() % 3 == 0)
+            m_bits.push_back({ { x + frand(x0, x1) + 8.f, y + frand(4.f, 18.f) }, { frand(-10.f, 10.f), frand(-50.f, -20.f) }, std::rand() % 2 ? sf::Color(236, 72, 153) : sf::Color(180, 108, 255), 0.f, 0.7f, 2.f, 0.f });
+        (void)dt;
+    }
+
+    void drawHeavyMeter(float x, float y, const PlayerComponent& ps) {
+        const float w = 260.f, h = 7.f;
+        m_layout.rift = { { x, y }, { 264.f, h } };
+        quad(x - 2.f, y - 2.f, w + 4.f, h + 4.f, sf::Color(14, 10, 22, 230), 6.f);
+        const bool charging = ps.heavyChargeU >= 0.f;
+        float fillU;
+        sf::Color fc;
+        if (charging) {
+            fillU = ps.heavyChargeU;
+            fc = fillU >= 0.999f ? pulse(sf::Color(235, 220, 255), sf::Color(190, 140, 255), 18.f) : sf::Color(190, 120, 255);
+        }
+        else {
+            const float cdMax = std::max(0.001f, ps.riftCooldownMax);
+            fillU = (ps.riftCooldown > 0.f) ? clamp01(1.f - ps.riftCooldown / cdMax) : 1.f;
+            fc = fillU >= 1.f ? pulse(sf::Color(150, 85, 235), sf::Color(205, 160, 255), 3.f) : sf::Color(80, 46, 120);
+        }
+        quad(x, y, w * fillU, h, fc, 6.f);
+        quad(x, y, w * fillU, 2.f, sf::Color(232, 216, 255, charging ? 220 : 120), 6.f);
+        for (int k = 1; k < 10; ++k) quad(x + 26.f * k, y, 2.f, h, sf::Color(14, 10, 22, 220), 6.f);
+        if (charging) quad(x + w * fillU - 2.f, y - 3.f, 4.f, h + 6.f, sf::Color(255, 255, 255, 230), 6.f);
+        if (m_font) {
+            const char* word = charging ? "CHARGING" : (fillU >= 1.f ? "HEAVY READY" : "HEAVY");
+            ui::label(*m_window, m_font, x + 272.f, y - 4.f, word, 10, charging ? sf::Color(232, 216, 255) : fillU >= 1.f ? sf::Color(205, 160, 255) : sf::Color(120, 100, 150));
+        }
+    }
+
+    /// Rakshari style: a rust frame with bone spikes, four blood-red stages.
+    void drawRage(float x, float y, const PlayerComponent& ps) {
+        const float w = 260.f, h = 10.f;
+        const float r = clamp01(ps.rage / 100.f);
+        const int stage = static_cast<int>(ps.rage / 25.f);
+        for (int k = 0; k < 9; ++k) {                                        // bone spikes along the top
+            sf::ConvexShape t(3);
+            const float sx = x + 12.f + k * 31.f;
+            t.setPoint(0, { sx, y - 1.f });
+            t.setPoint(1, { sx + 9.f, y - 10.f });   // raked back, like a tusk
+            t.setPoint(2, { sx + 11.f, y - 1.f });
+            t.setFillColor(sf::Color(230, 221, 200));
+            m_window->draw(t);
+        }
+        quad(x - 3.f, y - 2.f, w + 6.f, h + 4.f, sf::Color(122, 42, 32, 240), 8.f);
+        quad(x - 1.f, y, w + 2.f, h, sf::Color(30, 10, 8, 240), 8.f);
+        const float f = 0.5f + 0.5f * std::sin(m_time * (4.f + 3.f * stage));
+        for (int s = 0; s < 4; ++s) {
+            const float sx = x + s * (w / 4.f) + 1.f, sw = w / 4.f - 4.f;
+            const float u = clamp01(r * 4.f - s);
+            if (u <= 0.f) continue;
+            const sf::Color c = (s < stage) ? sf::Color(static_cast<uint8_t>(210 + 45 * f), 40, 30) : sf::Color(180, 40, 30);
+            quad(sx, y, sw * u, h, c, 8.f);
+            quad(sx, y, sw * u, 3.f, sf::Color(255, 140, 120, 180), 8.f);
+        }
+        if (m_font) {
+            static const char* roman[] = { "0", "I", "II", "III", "IV" };
+            char b[32];
+            std::snprintf(b, sizeof b, "RAGE %s", roman[std::clamp(stage, 0, 4)]);
+            ui::label(*m_window, m_font, x + 272.f, y - 3.f, b, 11, stage > 0 ? sf::Color(255, 90, 70) : sf::Color(230, 221, 200));
+        }
     }
 
     void drawBar(float px, float py, float w, float h,

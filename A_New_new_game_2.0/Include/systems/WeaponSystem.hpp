@@ -167,6 +167,7 @@ public:
             const float chargeTime = std::max(0.1f, (*m_lua)["rift_charge_time"].get_or(0.6f) * gear.riftChargeMul
                 / std::max(0.1f, playerStats.heavyScale2));
             const float chargeT = std::clamp(playerStats.riftChargeTimer / chargeTime, 0.f, 1.f);
+            playerStats.heavyChargeU = chargeT;   // 7.3 HUD
 
             // Sparks converge INWARD on the nose � reads as gathering energy.
             const int sparkCount = 1 + static_cast<int>(chargeT * 3.f);
@@ -395,6 +396,7 @@ public:
                 / std::max(0.1f, gear.fireRateMul * playerStats.fxFireRateMul * playerStats.primaryScale2);
 
             playerStats.energyDrive = std::max(0.f, playerStats.energyDrive - shotEnergy);
+            playerStats.primarySpent += shotEnergy;   // 6.9 energy rule
             addHeat(playerStats, shotHeat, playerTf.position);
 
             // Recoil scales with heat: a hot gun kicks harder.
@@ -472,6 +474,21 @@ private:
         if (std::fabs(d.x) < h.x && std::fabs(d.y) < h.y) b.lifetime = 0.05f;   // still in sight: keeps flying
     }
 
+    /**
+     * @brief A ballistic player round (7.2): no range, it flies on while it's
+     * in sight and is retired once it has left the view. `lifetime` stays
+     * high in flight, so "time left" still means "it hit something" to the
+     * code that watches rounds (ArmsSystem's ricochets).
+     */
+    void endlessRound(size_t i, BulletComponent& b) {
+        static constexpr float kMaxAge = 8.f, kMargin = 140.f;
+        if (b.markedForDestroy || !m_em->camValid) return;
+        const sf::Vector2f d = m_em->transforms[i].position - m_em->camCentre;
+        const sf::Vector2f h = m_em->camSize * 0.5f + sf::Vector2f(kMargin, kMargin);
+        const bool inSight = std::fabs(d.x) < h.x && std::fabs(d.y) < h.y;
+        b.lifetime = (inSight && b.age < kMaxAge) ? std::max(b.lifetime, 1.f) : 0.f;
+    }
+
     void updateProjectiles(float dt, size_t playerIdx) {
         (void)playerIdx;
 
@@ -490,6 +507,7 @@ private:
             bullet.age += dt;
             bullet.lifetime -= dt;
             if (bullet.molten && bullet.isEnemyBullet) moltenBolt(i, bullet);
+            if (bullet.endless) endlessRound(i, bullet);
 
             // ---- Trace (the Barge's heavy slug) ----
             // Short-lived embers dropped along the path: a hot line that
@@ -821,6 +839,23 @@ private:
     // ========================================================================
     // RIFT DETONATION
     // ========================================================================
+    /// How far `p` is from the nearest point of body j's real shapes (0 inside).
+    float hullDistance(size_t j, sf::Vector2f p) const {
+        const b2BodyId body = m_em->physics[j].bodyId;
+        b2ShapeId shapes[16];
+        const int n = b2Body_IsValid(body) ? b2Body_GetShapes(body, shapes, 16) : 0;
+        float best = FLT_MAX;
+        const b2Vec2 t{ p.x / SCALE, p.y / SCALE };
+        for (int k = 0; k < n; ++k) {
+            if (b2Shape_IsSensor(shapes[k])) continue;
+            const b2Vec2 c = b2Shape_GetClosestPoint(shapes[k], t);
+            const float dx = (c.x - t.x) * SCALE, dy = (c.y - t.y) * SCALE;
+            best = std::min(best, std::sqrt(dx * dx + dy * dy));
+        }
+        if (best < FLT_MAX) return best;
+        const sf::Vector2f d = p - m_em->transforms[j].position;   // no shapes: the old guess
+        return std::max(0.f, std::sqrt(d.x * d.x + d.y * d.y) - 20.f);
+    }
     void detonate(size_t boltIdx, size_t playerIdx, PlayerComponent& playerStats) {
         const sf::Vector2f boltPos = m_em->transforms[boltIdx].position;
 
@@ -841,19 +876,10 @@ private:
             BodyUserData* ud2 = bodyUD(m_em->physics[j].bodyId);
             if (!ud2 || ud2->type == BodyType::Bullet) continue;
 
-            sf::Vector2f diff = boltPos - m_em->transforms[j].position;
-            float centerDist = std::sqrt(diff.x * diff.x + diff.y * diff.y);
-
-            float targetRadius = 20.f;
-            if (ud2->type == BodyType::Asteroid) {
-                int reward = m_em->scoreRewards[j];
-                if (reward >= 200)      targetRadius = 45.f;
-                else if (reward == 75)  targetRadius = 40.f;
-                else if (reward >= 50)  targetRadius = 30.f;
-                else                    targetRadius = 15.f;
-            }
-
-            float surfaceDist = std::max(0.f, centerDist - targetRadius);
+            // 7.2: distance to the HULL ITSELF, not to a guessed circle round
+            // its centre: the bolt beside a wing tip or a Dreadnought's flank
+            // is beside the ship.
+            const float surfaceDist = hullDistance(j, boltPos);
             if (surfaceDist < nearestDist) {
                 nearestDist = surfaceDist;
                 nearestIdx = j;

@@ -58,7 +58,7 @@ namespace inv {
     // ITEM DEFINITIONS
     // ========================================================================
 
-    enum class Slot : std::uint8_t { Plating, Deflector, Core, Primary, Heavy, Rig, Consumable, None };
+    enum class Slot : std::uint8_t { Plating, Deflector, Core, Primary, Heavy, Rig, Consumable, Material, None };
 
     inline const char* slotName(Slot s) {
         switch (s) {
@@ -69,6 +69,7 @@ namespace inv {
         case Slot::Heavy:      return "HEAVY";
         case Slot::Rig:        return "RIG";
         case Slot::Consumable: return "BELT";
+        case Slot::Material:   return "MATERIAL";
         default:               return "-";
         }
     }
@@ -81,6 +82,7 @@ namespace inv {
         if (s == "heavy") return Slot::Heavy;
         if (s == "rig") return Slot::Rig;
         if (s == "consumable") return Slot::Consumable;
+        if (s == "material") return Slot::Material;   // 7.0: what scrapping gives
         return Slot::None;
     }
 
@@ -109,6 +111,9 @@ namespace inv {
         std::string desc;              ///< the long text for the Info window
         std::vector<std::pair<std::string, std::string>> specs;   ///< display-only (weapons)
         int craftCost = 0;             ///< scrap to craft (consumables); 0 = can't
+        int value = 0;                 ///< 7.0: a material's worth in scrap when it's scrapped
+        std::string salvage;           ///< 7.0: the material this item scraps into ("" = by slot)
+        bool endless = false;          ///< 7.2: a ballistic Primary (bullet / pellets): flies till off screen, never rolls Range
     };
 
     struct Rarity {
@@ -138,7 +143,9 @@ namespace inv {
             "rig_magnet_coil", "rig_ram_brace", "rig_reflex_loom", "rig_rift_lens", "rig_ward_tuner",
             "scrap_bulwark", "scrapcannon", "seeker_pod", "spiked_ram_plating", "static_hoard",
             "stock_drive_core", "trophy_rig", "twin_autocannon", "vent_choir", "void_needler", "whisper_lattice",
-            "frame_rakshari", "frame_rakshari_void" };
+            "frame_rakshari", "frame_rakshari_void",
+            "material_alloy", "material_circuits", "material_void_residue",   // 7.0
+            "blood_dive_drive", "coolant_flask", "corruption_disruptor" };    // 7.1: their own icons
         return n;
     }
     inline int atlasIndex(const std::string& name) {
@@ -192,6 +199,12 @@ namespace inv {
                 d.desc = t["desc"].get_or(std::string());
                 d.statsAt = std::clamp(t["stats_at"].get_or(1) - 1, 0, 4);
                 d.craftCost = t["craft"].get_or(0);
+                d.value = t["value"].get_or(0);
+                d.salvage = t["salvage"].get_or(std::string());
+                if (sol::optional<sol::table> w = t["weapon"]) {
+                    const std::string k = (*w)["kind"].get_or(std::string());
+                    d.endless = d.slot == Slot::Primary && (k == "bullet" || k == "pellets");
+                }
                 if (sol::optional<sol::table> st = t["stats"]) {
                     for (const auto& kv : *st) {
                         if (!kv.first.is<std::string>()) continue;
@@ -358,7 +371,7 @@ namespace inv {
         it.def = defId;
         it.tier = static_cast<std::uint8_t>(std::clamp(tier, d->minTier, d->maxTier));
         it.count = std::max(1, std::min(count, d->maxStack));
-        if (d->slot == Slot::Consumable) return it;
+        if (d->slot == Slot::Consumable || d->slot == Slot::Material) return it;
         std::uniform_real_distribution<float> U(0.f, 1.f);
         auto push = [&](int stat, float lo, float hi, bool bonus) {
             if (it.nRolls >= MAX_ROLLS) return;
@@ -394,6 +407,7 @@ namespace inv {
             std::vector<const RigStat*> cand;
             for (const auto& r : m_rigStats) {
                 if (has(r.stat)) continue;
+                if (d->endless && r.stat == S_RANGE) continue;   // 7.2: nothing to stretch
                 const bool ok = d->slot == Slot::Rig
                     ? (!bfam.empty() && r.family == bfam)
                     : std::find(slotPool.begin(), slotPool.end(), r.stat) != slotPool.end();
@@ -481,6 +495,13 @@ namespace inv {
                     const int id = c.idOf(e["item"].get_or(std::string()));
                     if (id < 0) continue;
                     Item it{ id, 2, std::max(1, e["count"].get_or(1)) };
+                    // 7.2 (testing): fit = true puts it straight into the first free slot of its kind.
+                    if (e["fit"].get_or(false)) {
+                        const ItemDef* d = c.get(id);
+                        int f = 0;
+                        while (f < FIT_COUNT && !(d && fitSlotType(f) == d->slot && fit[f].empty())) ++f;
+                        if (f < FIT_COUNT) { fit[f] = it; syncBarrels(); continue; }
+                    }
                     const int b = e["belt"].get_or(0) - 1;
                     if (b >= 0 && b < nb && belt[b].empty()) belt[b] = it;
                     else add(it);
@@ -583,6 +604,23 @@ namespace inv {
                 }
                 return true;
             }
+            if (d->slot == Slot::Material) {            // 7.0: materials stack in the hold
+                for (auto& s : cargo) {
+                    if (it.count <= 0) return true;
+                    if (s.def == it.def && !s.empty() && s.count < d->maxStack) {
+                        const int n = std::min(it.count, d->maxStack - s.count);
+                        s.count += n; it.count -= n;
+                    }
+                }
+                while (it.count > 0) {
+                    Item* free = firstEmpty(cargo);
+                    if (!free) return false;
+                    const int n = std::min(it.count, d->maxStack);
+                    *free = Item{ it.def, it.tier, n };
+                    it.count -= n;
+                }
+                return true;
+            }
             Item* free = firstEmpty(cargo);
             if (!free) return false;
             it.count = 1;
@@ -597,7 +635,7 @@ namespace inv {
                     for (const auto& s : *list) if (s.empty() || (s.def == it.def && s.count < d->maxStack)) return true;
                 return false;
             }
-            for (const auto& s : cargo) if (s.empty()) return true;
+            for (const auto& s : cargo) if (s.empty() || (d->slot == Slot::Material && s.def == it.def && s.count < d->maxStack)) return true;
             return false;
         }
 
@@ -706,7 +744,11 @@ namespace inv {
             if (!s || s->empty() || n <= 0 || n >= s->count) return false;
             Item* dst = nullptr;
             if (l.kind == Loc::Belt) { dst = firstEmpty(belt); if (!dst) dst = firstEmpty(cargo); }
-            else { dst = firstEmpty(cargo); if (!dst) dst = firstEmpty(belt); }
+            else {
+                dst = firstEmpty(cargo);
+                const ItemDef* d = def(*s);
+                if (!dst && d && d->slot == Slot::Consumable) dst = firstEmpty(belt);   // 7.0: materials never land on the belt
+            }
             if (!dst) return false;
             *dst = *s;
             dst->count = n;
