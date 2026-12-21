@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.21)
 # vcpkg reads vcpkg.json next to this file and installs every library listed
 # there (SFML, Box2D, Lua, sol2) before CMake looks for them. The toolchain is
 # set by CMakePresets.json, so nothing here points at a folder on one machine.
-project(ModularSpaceEngine VERSION 1.1 LANGUAGES CXX)
+project(VoidHunter VERSION 1.1 LANGUAGES CXX)   # also the exe name: VoidHunter.exe
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -142,3 +142,13 @@ endif()
 # ----------------------------------------------------------------------------
 install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION .)
 install(DIRECTORY assets scripts DESTINATION .)
+
+# Licences of the libraries baked into the executable (SFML, Box2D, Lua, sol2,
+# FreeType, Ogg/Vorbis/FLAC...). Their licences ask for these notices to travel
+# with binaries, so every release package gets a third_party_licenses/ folder.
+if (DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
+    install(DIRECTORY "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/"
+        DESTINATION third_party_licenses
+        FILES_MATCHING PATTERN "copyright"
+        PATTERN "vcpkg-*" EXCLUDE)
+endif()

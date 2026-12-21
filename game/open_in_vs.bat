@@ -9,4 +9,4 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-start "" "out\build\windows\ModularSpaceEngine.sln"
+start "" "out\build\windows\VoidHunter.sln"
