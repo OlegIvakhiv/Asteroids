@@ -287,6 +287,12 @@ private:
                 minTier = (*s)["min_tier"].get_or(1) - 1;
                 faction = (*s)["faction"].get_or(faction);
             }
+            // 8.0: a Soldier or Veteran drops more, and better
+            if (sol::optional<sol::table> rk = (*L)["rank"]) {
+                const int r = std::clamp(rq.rank, 1, 3);
+                chance = std::min(1.f, chance * (*rk)["chance"][r].get_or(1.f));
+                minTier = std::min(4, minTier + (*rk)["floor"][r].get_or(0));
+            }
         }
         std::uniform_real_distribution<float> U(0.f, 1.f);
         auto once = [&](float ch, int n, int mt) {

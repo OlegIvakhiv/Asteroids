@@ -613,6 +613,11 @@ private:
     /// One melee hit on ship j (both cores): melee rolls, Bloodrage, barbs.
     void meleeHit(size_t j, const PlayerComponent& ps, float base, float stun, float knock, sf::Vector2f dir) {
         auto& h = m_em->healths[j];
+        // 8.1: a spinning Raider Veteran shrugs off melee -- sparks, nothing else
+        if (j < m_em->enemies.size() && m_em->enemies[j].bladeState == 2) {
+            m_em->spawnExplosion(m_em->transforms[j].position, sf::Color(255, 220, 160), 12, 2.4f);
+            return;
+        }
         float dmg = base * ps.gear.meleeMul * ps.fxDmgMul;
         if (h.barbs > 0) {   // Barb Thrower: +per barb, then ripped out
             dmg *= 1.f + h.barbBonus * h.barbs;

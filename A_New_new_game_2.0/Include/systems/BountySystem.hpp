@@ -207,13 +207,17 @@ private:
             if (m_level->spawnable(q, 800.f, 200.f)) { at = q; break; }
         }
         const uint32_t link = m_em->newLinkGroup();
+        // 8.0: the party's strongest unit leads at the group's rank (EnemyRanks.hpp)
+        std::vector<std::string> keys;
+        for (size_t k = 1; k <= units->size(); ++k) keys.push_back((*units)[k].get_or<std::string>(""));
+        const std::vector<int> rk = m_enemies->groupRanks(keys, at);
         for (size_t k = 1; k <= units->size(); ++k) {
-            const std::string key = (*units)[k].get_or<std::string>("");
+            const std::string& key = keys[k - 1];
             if (key.empty()) continue;
             const float a = k * 2.3f, r = (k == 1) ? 0.f : 140.f + (rand() % 80);
             sf::Vector2f q = at + sf::Vector2f(std::cos(a), std::sin(a)) * r;
             if (!m_level->spawnable(q, 400.f, 120.f)) q = at;
-            const uint32_t id = m_enemies->summon(key, q, false);
+            const uint32_t id = m_enemies->summon(key, q, false, rk[k - 1]);
             if (!id) continue;
             const size_t i = m_em->getEntityIndex(id);
             if (i == (size_t)-1) continue;

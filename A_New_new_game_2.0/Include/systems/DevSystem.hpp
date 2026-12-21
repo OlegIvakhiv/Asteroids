@@ -454,11 +454,13 @@ private:
             // Spread a group on a small ring. Stacking them on one point makes
             // Box2D resolve the overlap as an explosion.
             const sf::Vector2f pos = (k == 0) ? base : base + ring(90.f + 25.f * k);
-            if (m_enemySys->summon(key, pos, m_spawnDormant) != 0) ++made;
+            // 8.0: RANK -- AUTO rolls like a natural spawn here, else that rank
+            if (m_enemySys->summon(key, pos, m_spawnDormant, m_dev->spawnRank) != 0) ++made;
         }
-        char b[96];
-        std::snprintf(b, sizeof(b), "SPAWNED %d x %s%s", made, all[static_cast<size_t>(m_archIdx)].display.c_str(),
-            m_spawnDormant ? " (DORMANT)" : "");
+        static const char* RK[] = { "AUTO RANK", "RECRUIT", "SOLDIER", "VETERAN" };
+        char b[128];
+        std::snprintf(b, sizeof(b), "SPAWNED %d x %s (%s)%s", made, all[static_cast<size_t>(m_archIdx)].display.c_str(),
+            RK[std::clamp(m_dev->spawnRank, 0, 3)], m_spawnDormant ? " DORMANT" : "");
         toast(b);
     }
 
@@ -683,9 +685,30 @@ private:
             const auto& all = m_registry->all();
             const int n = static_cast<int>(all.size());
             m_archIdx = std::clamp(m_archIdx, 0, n - 1);
+            if (all[static_cast<size_t>(m_archIdx)].baseId != m_archIdx) m_archIdx = all[static_cast<size_t>(m_archIdx)].baseId;
             const auto& a = all[static_cast<size_t>(m_archIdx)];
             std::string name = a.display + (a.summonOnly ? " *" : "");
-            if (int d = stepper(y, "UNIT", name)) m_archIdx = wrap(m_archIdx, d, n);
+            // 8.0: units only (ranks have their own stepper)
+            if (int d = stepper(y, "UNIT", name)) {
+                for (int t = 0; t < n; ++t) {
+                    m_archIdx = wrap(m_archIdx, d, n);
+                    if (all[static_cast<size_t>(m_archIdx)].baseId == m_archIdx) break;
+                }
+            }
+            static const char* RANKS[] = { "AUTO (THE ROLL HERE)", "1 RECRUIT", "2 SOLDIER", "3 VETERAN" };
+            if (int d = stepper(y, "RANK", RANKS[std::clamp(m_dev->spawnRank, 0, 3)])) m_dev->spawnRank = wrap(m_dev->spawnRank, d, 4);
+            toggle(y, "RANK ALL SPAWNS", m_dev->rankAllSpawns);   // director, POIs, bounty too
+            if (m_enemySys) {
+                // What the roll would give right here, right now
+                const auto& rd = m_enemySys->ranks();
+                const sf::Vector2f here = anchor();
+                float w[3]; rd.mixFor(rd.score(here), w);
+                const float tot = std::max(1.f, w[0] + w[1] + w[2]);
+                char rb[96];
+                std::snprintf(rb, sizeof rb, "ROLL HERE  R %.0f%%  S %.0f%%  V %.0f%%  (SCORE %.2f)",
+                    100.f * w[0] / tot, 100.f * w[1] / tot, 100.f * w[2] / tot, rd.score(here));
+                line(y, rb, tui::TEXT_DIM);
+            }
             if (int d = stepper(y, "COUNT", std::to_string(COUNTS[m_countIdx]))) m_countIdx = wrap(m_countIdx, d, COUNT_N);
             if (int d = stepper(y, "WHERE", whereName(m_enemyWhere)))
                 m_enemyWhere = static_cast<Where>(wrap(static_cast<int>(m_enemyWhere), d, 3));

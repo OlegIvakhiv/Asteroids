@@ -744,7 +744,7 @@ private:
         static const std::string none;
         if (!m_registry) return none;
         const enemyarch::ArchetypeDef* a = m_registry->byId(arch);
-        return a ? a->key : none;
+        return a ? a->baseKey : none;   // 8.0: every rank sounds like its unit
     }
 
     static float enginePitch(const std::string& k) {

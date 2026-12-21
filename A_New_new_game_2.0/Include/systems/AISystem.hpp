@@ -522,6 +522,12 @@ public:
             // ================================================================
             // STAGGER — owns rotation completely, blocks everything
             // ================================================================
+            // 8.1 (Maniac Veteran): hyper armour in the dive -- no stagger, no stun.
+            if (ec.frenzyState == FrenzyState::Charge && config["suicide_hyper"].get_or(false)) {
+                ec.staggerTimer = 0.f;
+                ec.staggerRecoverTimer = 0.f;
+                health.stunTimer = 0.f;
+            }
             if (updateStagger(dt, i, tf, ec)) continue;
 
             // ---- Hoist these for ram and everything else ----
@@ -562,6 +568,7 @@ public:
                 }
                 ec.telegraphActive = false;
                 ec.telegraphTimer = 0.f;
+                if (ec.bladeState != 0) { ec.bladeState = 0; ec.bladeCooldown = adef.config["blade_cooldown"].get_or(14.f); }   // 8.1
                 ec.bashState = BashState::None;     // Stun breaks any melee commit
                 ec.bashStrikePending = false;
                 if (ec.duelBreakable()) endDuelShift(ec, ai, adef.config);   // ...and a dive or feint
@@ -580,6 +587,11 @@ public:
             // and that must hold mid-disengage too.
             if (duel && updateDuel(dt, tf, ec, health, ai, bodyId, adef,
                 toPlayerN, distToPlayer)) continue;
+            // 8.1: a non-duelist's rush (the Berserker Veteran's Charge
+            // finisher) runs on the same dive code.
+            if (!duel && (ec.duelShift == DuelShift::DiveWindup || ec.duelShift == DuelShift::Dive
+                || ec.duelShift == DuelShift::DiveRecover)
+                && updateDive(dt, tf, ec, ai, bodyId, adef, toPlayerN, distToPlayer)) continue;
 
             // ================================================================
             // BULLET STORM — runs instead of normal behaviour
@@ -651,6 +663,11 @@ public:
             }
 
             // ================================================================
+            // BLADE SPIN (8.1, Raider Veteran) -- owns the ship while it runs
+            // ================================================================
+            if (updateBladeSpin(dt, tf, ec, ai, bodyId, config, adef, distToPlayer)) continue;
+
+            // ================================================================
             // SUMMON (Barge) -- the hull charges and spits Wardogs (note 37)
             // ================================================================
             if (updateSummon(dt, tf, ec, ai, bodyId, config, adef, playerPos, distToPlayer))
@@ -667,6 +684,8 @@ public:
             // MINE TOSS -- spin, ring of lit mines (note 38)
             // ================================================================
             if (updateMineToss(dt, tf, ec, ai, bodyId, config, adef, distToPlayer)) continue;
+            // 8.1 (Maniac Soldier+): the mine line and the ring round you
+            if (updateMineThrow(dt, tf, ec, ai, bodyId, config, adef, playerPos, playerVel, distToPlayer)) continue;
 
             // ================================================================
             // MINE RUN — owns the ship while it lays its field
@@ -1491,6 +1510,9 @@ private:
                 if (cued) { ec.ramChainLeft = 0; ec.direct.cue = EnemyComponent::Cue::None; }   // one charge, every loop
 
                 ec.ramState = RamState::Windup;
+                ec.ramLanded = false;
+                ec.ramSide = (rand() % 2) ? 1.f : -1.f;   // 8.1: steering ram's firing side
+                ec.ramSideFireT = 0.f;
                 ec.ramDuration = config["ram_windup"].get_or(0.85f);
                 ec.ramTimer = ec.ramDuration;
                 ec.ramGlow = 0.f;
@@ -1521,6 +1543,15 @@ private:
             const b2Vec2 v = b2Body_GetLinearVelocity(bodyId);
             b2Body_SetLinearVelocity(bodyId, { v.x * 0.90f, v.y * 0.90f });
 
+            // 8.1 STEERING RAM (Barge Veteran): the side it will fire to is
+            // marked through the windup -- red flare off that flank.
+            if (config["ram_steer_rate"].get_or(0.f) > 0.f && (rand() % 100) < static_cast<int>(30 + 60 * ec.ramGlow)) {
+                const sf::Vector2f side(-ec.ramDir.y * ec.ramSide, ec.ramDir.x * ec.ramSide);
+                const float along = ((rand() % 200) - 100) / 100.f * m_curRadius * 0.7f;
+                const float life = 0.22f + (rand() % 10) / 100.f;
+                m_em->particles.push_back({ tf.position + side * (m_curRadius * 0.55f) + ec.ramDir * along,
+                    side * (140.f + rand() % 160), sf::Color(255, 70, 50, 235), life, life, 3.f + rand() % 3 });
+            }
             if ((rand() % 100) < static_cast<int>(20 + 60 * ec.ramGlow)) {
                 const sf::Vector2f jet = tf.position - ec.ramDir * (30.f + rand() % 40);
                 m_em->particles.push_back({ jet,
@@ -1575,6 +1606,31 @@ private:
                 }
             }
 
+            // 8.1 STEERING RAM (Barge Veteran): the lane bends toward you at
+            // ram_steer_rate deg/s -- hard but slow, a sharp turn still beats
+            // it -- and it fans bursts to its marked side all the way.
+            if (const float steer = config["ram_steer_rate"].get_or(0.f); steer > 0.f && !m_vsShip) {
+                const float cur = std::atan2(ec.ramDir.y, ec.ramDir.x);
+                float d = std::atan2(toPlayerN.y, toPlayerN.x) - cur;
+                while (d > 3.14159f) d -= 6.28318f;
+                while (d < -3.14159f) d += 6.28318f;
+                const float m = steer * 3.14159f / 180.f * dt;
+                const float a = cur + std::clamp(d, -m, m);
+                ec.ramDir = { std::cos(a), std::sin(a) };
+                ec.ramSideFireT -= dt;
+                if (ec.ramSideFireT <= 0.f) {
+                    ec.ramSideFireT = config["ram_side_interval"].get_or(0.32f);
+                    const sf::Vector2f side(-ec.ramDir.y * ec.ramSide, ec.ramDir.x * ec.ramSide);
+                    const int n = std::max(1, config["ram_side_rounds"].get_or(3));
+                    const float spread = config["turret_burst_spread"].get_or(22.f) * 3.14159f / 180.f;
+                    const float base = std::atan2(side.y, side.x);
+                    for (int k = 0; k < n; ++k) {
+                        const float aa = base + (n > 1 ? (static_cast<float>(k) / (n - 1) - 0.5f) * spread : 0.f);
+                        fireShot(i, tf, ec, tf.entityId, { std::cos(aa), std::sin(aa) }, config);
+                    }
+                }
+            }
+
             // Re-assert heading every frame
             lockHeading(tf, bodyId, ec.ramDir);
 
@@ -1606,6 +1662,18 @@ private:
                     ec.ramDuration = config["ram_chain_windup"].get_or(0.35f);
                     ec.ramTimer = ec.ramDuration;
                     ec.ramGlow = 0.f;
+                }
+                else if (config["ram_finisher"].get_or(false) && ai.currentState == EnemyState::COMBAT
+                    && !m_vsShip && !ec.ramLanded) {
+                    // 8.1 CHARGE FINISHER (Berserker Veteran): the chain ran
+                    // out without landing -> no recovery, a rush straight at
+                    // you that ends in a full cyan bash (its own 0.40 s
+                    // windup). Dodge three times, then parry. A link that
+                    // lands ends the chain (DamageSystem), so no finisher then.
+                    cancelRamIntoRush(tf, ec, bodyId, config, toPlayerN, dist);
+                    ec.duelShiftDuration = config["finisher_windup"].get_or(0.22f);
+                    ec.duelShiftTimer = ec.duelShiftDuration;
+                    m_em->spawnShockRing(tf.position, 10.f, 120.f, 0.25f, sf::Color(90, 255, 230), 4.f, 230.f);
                 }
                 else {
                     ec.ramChainLeft = 0;
@@ -1967,6 +2035,140 @@ private:
         }
     }
 
+    // ========================================================================
+    // MINE LINE / MINE RING (8.1, Maniac Soldier+)
+    // ========================================================================
+    // LINE (mid range): 3-4 armed mines lobbed across your path, ahead of
+    // where you are heading. RING (close): a ring of mines laid round YOU.
+    // Both: a windup where every landing point is marked (the tell), then
+    // the throws, then a short recover. The mines are armed proximity mines,
+    // not lit: cross between them, or shoot one to open a gap.
+    bool updateMineThrow(float dt, TransformComponent& tf, EnemyComponent& ec, AIState& ai,
+        b2BodyId bodyId, sol::table& config, const enemyarch::ArchetypeDef& adef,
+        sf::Vector2f playerPos, sf::Vector2f playerVel, float dist)
+    {
+        const bool lineOn = config["mine_line_enabled"].get_or(false);
+        const bool ringOn = config["mine_ring_enabled"].get_or(false);
+        if (!lineOn && !ringOn) return false;
+        if (ec.lineCooldown < 0.f) ec.lineCooldown = 3.f + (rand() % 400) / 100.f;
+        if (ec.ringCooldown < 0.f) ec.ringCooldown = 6.f + (rand() % 400) / 100.f;
+        const auto mark = [&](sf::Vector2f p, float u) {
+            if ((rand() % 100) < 35) {
+                const float a = (rand() % 360) * 3.14159f / 180.f;
+                m_em->particles.push_back({ p + sf::Vector2f(std::cos(a), std::sin(a)) * 14.f, { 0.f, 0.f },
+                    sf::Color(255, static_cast<uint8_t>(120 + 80 * u), 50, 230), 0.25f, 0.25f, 3.f });
+            }
+        };
+
+        switch (ec.throwState) {
+        case 0: {
+            ec.lineCooldown -= dt; ec.ringCooldown -= dt;
+            if (ai.currentState != EnemyState::COMBAT || m_vsShip) return false;
+            if (ec.frenzyState != FrenzyState::None || ec.mineRunState != MineRunState::None) return false;
+            if (ec.tossState != 0 || ec.bashState != BashState::None || ec.rocketsLeft != 0) return false;
+            if (ec.microRecover > 0.f || ec.telegraphActive) return false;
+            const float up = config["mine_throw_windup"].get_or(0.5f);
+            const bool ring = ringOn && ec.ringCooldown <= 0.f && dist < config["mine_ring_range"].get_or(380.f);
+            const bool line = !ring && lineOn && ec.lineCooldown <= 0.f
+                && dist > config["mine_line_min_range"].get_or(260.f) && dist < config["mine_line_max_range"].get_or(720.f);
+            if (!ring && !line) return false;
+            if (!squadGrant(up + 0.6f)) return false;
+            ec.throwKind = ring ? 2 : 1;
+            if (ring) {
+                const int n = std::clamp(config["mine_ring_count"].get_or(8), 3, 12);
+                const float r = config["mine_ring_radius"].get_or(210.f);
+                const float a0 = (rand() % 360) * 3.14159f / 180.f;
+                for (int k = 0; k < n; ++k) {
+                    const float a = a0 + 6.2831853f * k / n;
+                    ec.throwPts[k] = playerPos + sf::Vector2f(std::cos(a), std::sin(a)) * r;
+                }
+                ec.throwN = n;
+            }
+            else {
+                const int n = std::clamp(config["mine_line_min"].get_or(3) + rand() % 2, 2, 12);
+                const float gap = config["mine_line_gap"].get_or(95.f);
+                // Across your path, a little ahead of where you're going.
+                const sf::Vector2f c = playerPos + playerVel * config["mine_line_lead"].get_or(0.6f);
+                sf::Vector2f fwd = playerVel;
+                float fl = std::sqrt(fwd.x * fwd.x + fwd.y * fwd.y);
+                if (fl < 40.f) { fwd = playerPos - tf.position; fl = std::max(1.f, std::sqrt(fwd.x * fwd.x + fwd.y * fwd.y)); }
+                fwd /= fl;
+                const sf::Vector2f across(-fwd.y, fwd.x);
+                for (int k = 0; k < n; ++k)
+                    ec.throwPts[k] = c + across * ((k - (n - 1) * 0.5f) * gap);
+                ec.throwN = n;
+            }
+            ec.throwDone = 0;
+            ec.throwState = 1;
+            ec.throwDuration = up;
+            ec.throwTimer = up;
+            m_em->spawnShockRing(tf.position, adef.radius * 0.6f, adef.radius * 2.f, 0.35f, sf::Color(255, 150, 60), 3.f, 200.f);
+            return true;
+        }
+        case 1: {   // WINDUP: brake, the landing points light up
+            ec.throwTimer -= dt;
+            const float u = 1.f - ec.throwTimer / std::max(0.01f, ec.throwDuration);
+            const b2Vec2 v = b2Body_GetLinearVelocity(bodyId);
+            const float k = std::exp(-6.f * dt);
+            b2Body_SetLinearVelocity(bodyId, { v.x * k, v.y * k });
+            sf::Vector2f c(0.f, 0.f);
+            for (int q = 0; q < ec.throwN; ++q) { mark(ec.throwPts[q], u); c += ec.throwPts[q]; }
+            c /= static_cast<float>(std::max(1, ec.throwN));
+            turnToward(tf, bodyId, c - tf.position, 9.f, dt);
+            tf.visualOffsetAngle += 5.f * u * std::sin(m_clock * 50.f);
+            if (ec.throwTimer <= 0.f) {
+                ec.throwState = 2;
+                ec.throwDuration = 0.07f * ec.throwN + 0.05f;
+                ec.throwTimer = ec.throwDuration;
+            }
+            return true;
+        }
+        case 2: {   // THROWS: lobbed one by one, settling where marked
+            ec.throwTimer -= dt;
+            const b2Vec2 v = b2Body_GetLinearVelocity(bodyId);
+            b2Body_SetLinearVelocity(bodyId, { v.x * 0.9f, v.y * 0.9f });
+            const float u = 1.f - ec.throwTimer / std::max(0.01f, ec.throwDuration);
+            while (ec.throwDone < ec.throwN && u >= static_cast<float>(ec.throwDone) / ec.throwN) {
+                const sf::Vector2f tgt = ec.throwPts[ec.throwDone];
+                sf::Vector2f d = tgt - tf.position;
+                const float dl = std::max(1.f, std::sqrt(d.x * d.x + d.y * d.y));
+                d /= dl;
+                const sf::Vector2f from = tf.position + d * (adef.radius + 12.f);
+                // linearDamping 1.4 on mines: launched at 1.4 x distance it
+                // coasts to a stop on its mark.
+                const float spd = std::max(0.f, dl - adef.radius - 12.f) * 1.4f;
+                const uint32_t id = m_ef->createMine(*m_em, from, d * spd, tf.entityId, m_worldId, config);
+                const size_t bi = m_em->getEntityIndex(id);
+                if (bi != (size_t)-1 && bi < m_em->bullets.size()) {
+                    auto& b = m_em->bullets[bi];
+                    b.mineTossed = true;   // outside mine_max_active, like the toss
+                    b.armTimer = 0.f;
+                    b.mineArmed = true;    // armed, not lit: a proximity mine
+                }
+                ++ec.throwDone;
+            }
+            if (ec.throwTimer <= 0.f) {
+                ec.throwState = 3;
+                ec.throwDuration = config["mine_throw_recover"].get_or(0.45f);
+                ec.throwTimer = ec.throwDuration;
+            }
+            return true;
+        }
+        case 3: {
+            ec.throwTimer -= dt;
+            if (ec.throwTimer <= 0.f) {
+                if (ec.throwKind == 2) ec.ringCooldown = config["mine_ring_cooldown"].get_or(14.f);
+                else ec.lineCooldown = config["mine_line_cooldown"].get_or(9.f);
+                ec.throwState = 0;
+            }
+            return false;   // he flies again while he settles
+        }
+        default:
+            ec.throwState = 0;
+            return false;
+        }
+    }
+
     /// One toss mine: thrown outward, armed, fuse lit.
     void tossMine(const TransformComponent& tf, EnemyComponent& ec,
         const enemyarch::ArchetypeDef& adef, sol::table& config, sf::Vector2f dir)
@@ -2111,8 +2313,10 @@ private:
         // The Barge and its Wardogs fight as one (social pass).
         if (ec.linkGroup == 0) ec.linkGroup = m_em->newLinkGroup();
         const std::string key = config["summon_key"].get_or<std::string>("WARDOG");
-        const uint8_t wid = m_registry->idOf(key);
+        // 8.0: a Barge's Wardogs are its own rank
+        uint8_t wid = m_registry->idOf(key);
         if (wid == enemyarch::INVALID_ARCHETYPE) return;
+        wid = m_registry->ranked(wid, m_registry->rankOf(ec.archetype));
         const auto* wdef = m_registry->byId(wid);
         const float wr = wdef ? wdef->radius : 30.f;
         const int per = std::max(1, config["summon_count"].get_or(2));
@@ -2263,6 +2467,14 @@ private:
                 ec.frenzyState = FrenzyState::Charge;
                 ec.frenzyTimer = config["suicide_max_time"].get_or(9.f);
                 ec.frenzy = 1.f;
+                // 8.1 (Maniac Veteran): immortal in the dive. Boss armour at
+                // 100% folds every hit back (DamageSystem); only a parry, or
+                // his own blast, ends it.
+                if (config["suicide_immortal"].get_or(false)) {
+                    auto& h = m_em->healths[i];
+                    h.armour = 1.f;
+                    h.armourMark = std::max(1.f, h.currentHp);
+                }
             }
             return true;
         }
@@ -3983,7 +4195,7 @@ private:
                 if (d2 < src.radius * src.radius && src.bonus > bonus) { bonus = src.bonus; tier = 1; }
                 if (leader || d2 >= src.escort * src.escort || d2 >= bestEscort) continue;
                 bool takes = src.takeCount == 0;
-                for (uint8_t k = 0; k < src.takeCount; ++k) if (src.takes[k] == ec.archetype) takes = true;
+                for (uint8_t k = 0; k < src.takeCount; ++k) if (src.takes[k] == m_registry->baseOf(ec.archetype)) takes = true;   // 8.0: any rank
                 if (!takes) continue;
                 bestEscort = d2;
                 m_hasEscort = true;
@@ -5040,7 +5252,12 @@ private:
         const float bulletSpeed = config["bullet_speed"].get_or(550.f);
         const float travelTime = dist / bulletSpeed;
 
-        const float leadFactor = ec.direct.perfectAim ? 0.f : 0.55f + (rand() % 35) / 100.f;
+        // 8.0: `aim_lead` (ranks): the share of your movement the shot leads,
+        // Recruit 0 / Soldier 0.375 / Veteran 0.75, +-10% jitter. A unit
+        // without the key keeps the old 0.55-0.90 roll.
+        const float aimLead = config["aim_lead"].get_or(-1.f);
+        const float leadFactor = ec.direct.perfectAim ? 0.f
+            : (aimLead >= 0.f ? aimLead * (0.9f + (rand() % 21) / 100.f) : 0.55f + (rand() % 35) / 100.f);
         const sf::Vector2f predicted = playerPos + playerVel * (travelTime * leadFactor);
 
         sf::Vector2f aim = predicted - tf.position;
@@ -5254,7 +5471,24 @@ private:
             b2Body_SetTransform(bodyId, b2Body_GetPosition(bodyId),
                 b2MakeRot(tf.rotation * 3.14159f / 180.f));
 
-            {
+            const float moveSpd = config["storm_move_speed"].get_or(0.f);
+            if (moveSpd > 0.f && ai.hasSeenPlayer) {
+                // 8.1 (Raider Veteran): the storm walks. It closes to
+                // storm_move_range and circles you there, so stepping back
+                // does not end it -- only breaking line or punishing it does.
+                const sf::Vector2f to = ai.lastKnownPlayerPos - tf.position;
+                const float d = std::max(1.f, std::sqrt(to.x * to.x + to.y * to.y));
+                const sf::Vector2f n = to / d, t(-n.y * ec.stormSide, n.x * ec.stormSide);
+                const float want = config["storm_move_range"].get_or(260.f);
+                const float radial = std::clamp((d - want) / 200.f, -1.f, 1.f);
+                sf::Vector2f v = n * radial + t * 0.8f;
+                const float vl = std::max(0.01f, std::sqrt(v.x * v.x + v.y * v.y));
+                v = v / vl * moveSpd;
+                const b2Vec2 sv = b2Body_GetLinearVelocity(bodyId);
+                const float k = 1.f - std::exp(-5.f * dt);
+                b2Body_SetLinearVelocity(bodyId, { sv.x + (v.x / SCALE - sv.x) * k, sv.y + (v.y / SCALE - sv.y) * k });
+            }
+            else {
                 const b2Vec2 sv = b2Body_GetLinearVelocity(bodyId);
                 const float brake = std::exp(-config["storm_brake_rate"].get_or(7.0f) * dt);
                 b2Body_SetLinearVelocity(bodyId, { sv.x * brake, sv.y * brake });
@@ -5307,6 +5541,104 @@ private:
         }
     }
 
+    // ========================================================================
+    // BLADE SPIN (8.1) -- the Raider Veteran's cleaver wings
+    // ========================================================================
+    // Spin-up (blade_spinup): he brakes, the hull winds up, sparks shriek off
+    // the blade tips -- that is the tell. Spinning (blade_time): a fast spin
+    // grinding toward you at blade_speed. Melee and parry can't touch it
+    // (DamageSystem, GearFxSystem); blade_ricochet of plasma and ballistic
+    // rounds glance off at random (lasers, fire, electricity pass); touching
+    // it costs blade_damage and a shove. Then blade_recover: dizzy, open.
+    bool updateBladeSpin(float dt, TransformComponent& tf, EnemyComponent& ec, AIState& ai,
+        b2BodyId bodyId, const sol::table& config, const enemyarch::ArchetypeDef& adef, float dist)
+    {
+        if (!config["blade_enabled"].get_or(false)) return false;
+        if (ec.bladeCooldown < 0.f) ec.bladeCooldown = 4.f + (rand() % 400) / 100.f;
+        const float R = adef.radius;
+
+        if (ec.bladeState == 0) {
+            if (ec.bladeCooldown > 0.f) { ec.bladeCooldown -= dt; return false; }
+            if (ai.currentState != EnemyState::COMBAT || m_vsShip) return false;
+            if (ec.telegraphActive || ec.ramState != RamState::None || ec.stormRecoverTimer > 0.f) return false;
+            if (dist < config["blade_min_range"].get_or(110.f) || dist > config["blade_max_range"].get_or(460.f)) return false;
+            const float up = config["blade_spinup"].get_or(0.6f);
+            if (!squadGrant(up + config["blade_time"].get_or(2.5f), true, true, up)) return false;
+            ec.bladeState = 1;
+            ec.bladeDuration = up;
+            ec.bladeTimer = up;
+            ec.bladeSpin = 0.f;
+            m_em->spawnShockRing(tf.position, 6.f, R * 1.6f, 0.30f, sf::Color(235, 228, 210), 3.f, 220.f);
+            return true;
+        }
+
+        ec.bladeTimer -= dt;
+        const sf::Vector2f to = ai.lastKnownPlayerPos - tf.position;
+        const float tl = std::max(1.f, std::sqrt(to.x * to.x + to.y * to.y));
+        const b2Vec2 v = b2Body_GetLinearVelocity(bodyId);
+
+        if (ec.bladeState == 1 || ec.bladeState == 2) {
+            const float peak = config["blade_spin_speed"].get_or(1080.f);
+            const float u = ec.bladeState == 1 ? 1.f - ec.bladeTimer / std::max(0.01f, ec.bladeDuration) : 1.f;
+            ec.bladeSpin = peak * (ec.bladeState == 1 ? u * u * 0.8f : 1.f);
+            tf.rotation += ec.bladeSpin * dt;
+            while (tf.rotation > 360.f) tf.rotation -= 360.f;
+            b2Body_SetTransform(bodyId, b2Body_GetPosition(bodyId), b2MakeRot(tf.rotation * 3.14159f / 180.f));
+            b2Body_SetAngularVelocity(bodyId, 0.f);
+
+            if (ec.bladeState == 1) {
+                const float brake = std::exp(-6.f * dt);
+                b2Body_SetLinearVelocity(bodyId, { v.x * brake, v.y * brake });
+            }
+            else {
+                const float spd = config["blade_speed"].get_or(140.f);
+                const sf::Vector2f want = to / tl * spd;
+                const float k = 1.f - std::exp(-4.f * dt);
+                b2Body_SetLinearVelocity(bodyId, { v.x + (want.x / SCALE - v.x) * k, v.y + (want.y / SCALE - v.y) * k });
+            }
+            // sparks thrown off the blade tips: a shriek you can see
+            const int n = ec.bladeState == 1 ? 1 + static_cast<int>(3 * u) : 4;
+            for (int k = 0; k < n; ++k) {
+                const float a = (tf.rotation + (rand() % 360)) * 3.14159f / 180.f;
+                const sf::Vector2f d(std::cos(a), std::sin(a)), t(-d.y, d.x);
+                const float life = 0.18f + (rand() % 12) / 100.f;
+                m_em->particles.push_back({ tf.position + d * (R * 0.95f), t * (260.f + rand() % 200) + d * 80.f,
+                    (rand() % 3) ? sf::Color(255, 214, 140, 235) : sf::Color(245, 240, 228, 240), life, life, 2.f + rand() % 2 });
+            }
+            ec.telegraphActive = false;
+            if (ec.bladeTimer <= 0.f) {
+                if (ec.bladeState == 1) {
+                    ec.bladeState = 2;
+                    ec.bladeDuration = config["blade_time"].get_or(2.5f);
+                    ec.bladeTimer = ec.bladeDuration;
+                    m_em->spawnShockRing(tf.position, 10.f, R * 2.2f, 0.25f, sf::Color(255, 200, 120), 4.f, 240.f);
+                    m_em->addTrauma(0.12f);
+                }
+                else {
+                    ec.bladeState = 3;
+                    ec.bladeDuration = config["blade_recover"].get_or(1.4f);
+                    ec.bladeTimer = ec.bladeDuration;
+                }
+            }
+            return true;
+        }
+
+        // ---- 3: recover, dizzy -- the punish window ----
+        const float u = std::clamp(ec.bladeTimer / std::max(0.01f, ec.bladeDuration), 0.f, 1.f);
+        ec.bladeSpin *= std::exp(-5.f * dt);
+        tf.rotation += ec.bladeSpin * dt;
+        b2Body_SetTransform(bodyId, b2Body_GetPosition(bodyId), b2MakeRot(tf.rotation * 3.14159f / 180.f));
+        b2Body_SetAngularVelocity(bodyId, 0.f);
+        const float drift = std::exp(-2.f * dt);
+        b2Body_SetLinearVelocity(bodyId, { v.x * drift, v.y * drift });
+        tf.visualOffsetAngle += 12.f * u * std::sin(ec.bladeTimer * 16.f);
+        if (ec.bladeTimer <= 0.f) {
+            ec.bladeState = 0;
+            ec.bladeCooldown = config["blade_cooldown"].get_or(14.f);
+        }
+        return true;
+    }
+
     void considerBulletStorm(float dt, size_t i, const sf::Vector2f& enemyPos,
         AIState& ai, EnemyComponent& ec, sol::table& config)
     {
@@ -5347,6 +5679,7 @@ private:
 
         if (ai.stormUrge >= threshold && squadGrant(config["storm_duration"].get_or(1.7f))) {
             ec.stormActive = true;
+            ec.stormSide = (rand() % 2) ? 1.f : -1.f;   // 8.1: which way a walking storm circles
             ec.stormDuration = config["storm_duration"].get_or(1.7f);
             ec.stormTimer = ec.stormDuration;
             ec.stormFireTimer = 0.f;
@@ -5377,6 +5710,11 @@ private:
         if (ec.tossState != 0) {
             ec.tossState = 0;
             ec.tossCooldown = std::max(ec.tossCooldown, 3.f);
+        }
+        if (ec.throwState == 1 || ec.throwState == 2) {   // 8.1: a broken line / ring throws nothing more
+            ec.throwState = 0;
+            ec.lineCooldown = std::max(ec.lineCooldown, 3.f);
+            ec.ringCooldown = std::max(ec.ringCooldown, 3.f);
         }
     }
 

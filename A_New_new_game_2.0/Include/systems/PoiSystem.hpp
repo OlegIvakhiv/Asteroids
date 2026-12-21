@@ -186,6 +186,10 @@ private:
         if (!m_enemies) return;
         const size_t n = p.guards.size();
         const uint32_t link = m_em->newLinkGroup();   // hit one guard, the whole post answers
+        // 8.0: ranks. A post with a `lead` (it always comes first): the post
+        // matches the lead. Otherwise its strongest guard leads (EnemyRanks.hpp).
+        const bool hasLead = !(*m_lua)["poi_types"][p.type]["guards"]["lead"].get_or(std::string()).empty();
+        const std::vector<int> rk = m_enemies->groupRanks(p.guards, p.pos, hasLead ? 0 : -1);
         for (size_t g = 0; g < n; ++g) {
             const bool sleeps = p.guardsDormant || (g < p.guardSleeps.size() && p.guardSleeps[g]);
             const float a = (g + 0.4f) * 6.2831853f / std::max<size_t>(1, n) + (rand() % 100) / 200.f;
@@ -195,7 +199,7 @@ private:
             if (!m_level->spawnable(at, 400.f, 90.f)) at = p.pos + sf::Vector2f(std::cos(a), std::sin(a)) * (p.radius + 160.f);
             // `at_centre`: the lead holds the middle (the Dreadnought).
             if (g == 0 && (*m_lua)["poi_types"][p.type]["guards"]["at_centre"].get_or(false)) at = p.pos;
-            const uint32_t id = m_enemies->summon(p.guards[g], at, sleeps);
+            const uint32_t id = m_enemies->summon(p.guards[g], at, sleeps, g < rk.size() ? rk[g] : 0);
             if (!id) continue;
             const size_t i = m_em->getEntityIndex(id);
             if (i == (size_t)-1) continue;

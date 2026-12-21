@@ -1327,13 +1327,14 @@ private:
                 std::string disp = upper(f.display.empty() ? f.key : f.display);
                 bool any = false;
                 for (const auto& a : m_reg->all()) {
-                    if (a.faction != f.key) continue;
+                    if (a.faction != f.key || a.baseId != a.id) continue;   // 8.0: one entry per unit
                     m_codexList.push_back({ a.key, upper(a.display.empty() ? a.key : a.display), disp, true });
                     any = true;
                 }
                 if (!any) m_codexFactions.push_back(disp);
             }
             for (const auto& a : m_reg->all()) {
+                if (a.baseId != a.id) continue;
                 bool placed = false;
                 for (const auto& e : m_codexList) placed |= (e.key == a.key);
                 if (!placed) m_codexList.push_back({ a.key, upper(a.display.empty() ? a.key : a.display), "UNALIGNED", true });

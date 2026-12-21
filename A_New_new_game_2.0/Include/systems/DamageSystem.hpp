@@ -438,6 +438,16 @@ public:
                             continue;
                         }
 
+                        // ---- 8.1 BLADE SPIN: some rounds glance off ----
+                        // Plasma and ballistic only. A ricochet flies off at
+                        // random (away from him) and can hit you.
+                        if (m_em->enemies[targetIdx].bladeState == 2 && !blt.isRiftBolt && !blt.isRocket
+                            && !blt.isReflected && (blt.endless || !blt.armsRound)
+                            && (rand() % 1000) < static_cast<int>(acfg(targetIdx, "blade_ricochet", 0.25f) * 1000.f)) {
+                            bladeRicochet(bulletIdx, targetIdx, hitPos, hitVel, dmg);
+                            continue;
+                        }
+
                         // ---- BLOODSEEKER DISENGAGE: the round MISSES ----
                         // The opposite read to the ram: there the shot lands
                         // and does nothing; here it never lands at all. So
@@ -536,6 +546,12 @@ public:
 
                 // ---- ENEMY MID-COMMIT: the attack owns the outcome ----
                 if (otherType == BodyType::Enemy && otherIdx != (size_t)-1) {
+                    // 8.1 BLADE SPIN: no parry, no shoulder bash, no ram --
+                    // the blades win every melee contact.
+                    if (otherIdx < m_em->enemies.size() && m_em->enemies[otherIdx].bladeState == 2) {
+                        bladeContact(playerIdx, otherIdx);
+                        continue;
+                    }
                     // Suicide charge: parry flips him into a thrown bomb,
                     // anything else eats the full blast.
                     if (m_em->enemies[otherIdx].frenzyState == FrenzyState::Charge ||
@@ -1139,7 +1155,8 @@ public:
                                 const b2Vec2 v = b2Body_GetLinearVelocity(m_em->physics[i].bodyId);
                                 rq.vel = { v.x * SCALE, v.y * SCALE };
                             }
-                            rq.source = kd->key;
+                            rq.source = kd->baseKey;   // 8.0: loot.sources by unit...
+                            rq.rank = kd->rank;        // ...scaled by rank (loot.rank)
                             rq.carrier = ec.lootKitChance > 0.f;
                             m_em->lootRequests.push_back(rq);
                         }
@@ -1741,6 +1758,54 @@ private:
             parryColor());
     }
 
+    /// 8.1: a round glancing off a spinning Raider Veteran's blades. The
+    /// round dies; a molten bolt leaves the hit point at a random angle in
+    /// the half turn facing away from him, carrying the round's damage.
+    void bladeRicochet(size_t bulletIdx, size_t enIdx, sf::Vector2f hitPos, sf::Vector2f hitVel, float dmg) {
+        m_em->bullets[bulletIdx].markedForDestroy = true;
+        const sf::Vector2f c = m_em->transforms[enIdx].position;
+        sf::Vector2f out = hitPos - c;
+        const float ol = std::sqrt(out.x * out.x + out.y * out.y);
+        out = ol > 0.01f ? out / ol : sf::Vector2f(0.f, -1.f);
+        const float a = std::atan2(out.y, out.x) + ((rand() % 1000) / 1000.f - 0.5f) * 3.14159f;
+        const float spd = std::max(500.f, std::sqrt(hitVel.x * hitVel.x + hitVel.y * hitVel.y) * 0.7f);
+        const sf::Vector2f dir(std::cos(a), std::sin(a));
+        sol::table cfg = m_registry->resolve(m_em->enemies[enIdx].archetype).config;
+        const uint32_t id = m_ef->createEnemyBullet(*m_em, hitPos + dir * 6.f, dir * spd,
+            std::atan2(dir.y, dir.x) * 57.29578f + 90.f, m_em->transforms[enIdx].entityId, *m_lua, m_worldId, cfg);
+        const size_t bi = m_em->getEntityIndex(id);
+        if (bi != (size_t)-1) {
+            if (b2Body_IsValid(m_em->physics[bi].bodyId))
+                b2Body_SetLinearVelocity(m_em->physics[bi].bodyId, { dir.x * spd / SCALE, dir.y * spd / SCALE });
+            m_em->transforms[bi].velocity = dir * spd;
+            m_em->bullets[bi].damage = dmg;
+            m_em->bullets[bi].lifetime = 1.2f;
+            m_em->bullets[bi].molten = 1;
+            m_em->bullets[bi].life0 = 1.2f;
+        }
+        m_em->spawnImpact(hitPos, sf::Color(255, 236, 190), dir * spd);
+        m_em->spawnExplosion(hitPos, sf::Color(255, 200, 120), 6, 1.6f);
+        m_em->sfx("enemy.hit", hitPos, 0.9f, 1.5f);   // a high glancing clang (no own sound yet)
+    }
+
+    /// 8.1: touching the spinning blades -- damage and a shove, no parry.
+    void bladeContact(size_t playerIdx, size_t enIdx) {
+        auto& php = m_em->healths[playerIdx];
+        if (php.invulTimer > 0.f) { onDodgeAte(playerIdx, m_em->transforms[enIdx].position); return; }
+        const sf::Vector2f pPos = m_em->transforms[playerIdx].position, ePos = m_em->transforms[enIdx].position;
+        sf::Vector2f away = pPos - ePos;
+        const float al = std::max(0.01f, std::sqrt(away.x * away.x + away.y * away.y));
+        away /= al;
+        m_em->hitFrom(ePos);
+        thorns(enIdx, m_em->damagePlayer(playerIdx, acfg(enIdx, "blade_damage", 30.f)));
+        php.invulTimer = std::max(php.invulTimer, acfg(enIdx, "blade_iframes", 0.6f));
+        m_em->staggerPlayer(playerIdx, away, acfg(enIdx, "blade_knockback", 900.f),
+            vcfg("stagger_tumble_duration", 1.1f), vcfg("stagger_recover_duration", 0.55f),
+            vcfg("stagger_spin_speed", 620.f), acfg(enIdx, "blade_poise", 45.f));
+        m_em->spawnExplosion((pPos + ePos) * 0.5f, sf::Color(255, 220, 160), 16, 3.f);
+        m_em->addTrauma(0.3f);
+    }
+
     /**
      * @brief A parrying player meets an enemy hull -- by contact OR by bash.
      *
@@ -1758,6 +1823,9 @@ private:
         if (len > 0.01f) away /= len;
 
         float stunDuration = (*m_lua)["parry_stun_duration"].get_or(1.5f);
+        // 8.1: a unit can carry its own (`parry_stun`): a Berserker Soldier /
+        // Veteran stays down longer -- a bigger punish for the bigger threat.
+        stunDuration = acfg(otherIdx, "parry_stun", stunDuration);
         float reflectDamage = (*m_lua)["parry_reflect_damage"].get_or(50.f) * m_gear.parryReflectMul;
 
         // ---- Stun resistance, separate from stagger resistance ----
@@ -2256,6 +2324,7 @@ private:
         // A chain that LANDS stops, with the hit-confirm lockout, so a hit
         // cannot chain into a tumble-lock. See AISystem 2.1, note 11.
         ec.ramChainLeft = 0;
+        ec.ramLanded = true;   // 8.1: no Charge finisher after a link that landed
         ec.bashCooldown = std::max(ec.bashCooldown, acfg(enIdx, "hit_confirm_cooldown", 0.f));
 
         m_em->hitFrom(m_em->transforms[enIdx].position);
@@ -2547,6 +2616,8 @@ private:
             if (l > 0.01f) away /= l; else away = { 0.f, -1.f };
 
             ec.frenzyState = FrenzyState::Thrown;
+            m_em->healths[enIdx].armour = 0.f;        // 8.1: parried -- the Veteran's immortality is over
+            m_em->healths[enIdx].armourMark = -1.f;
             ec.frenzyTimer = acfg(enIdx, "thrown_fuse", 1.5f);
             ec.frenzyDir = away;
             ec.frenzyBlinkHz = 16.f;   // frantic: the fuse is short now
@@ -2595,6 +2666,8 @@ private:
         auto& ec = m_em->enemies[i];
         if (ec.detonated) return;
         ec.detonated = true;
+        m_em->healths[i].armour = 0.f;        // 8.1: an immortal dive ends here
+        m_em->healths[i].armourMark = -1.f;
 
         const sf::Vector2f pos = m_em->transforms[i].position;
         // Shot down mid-charge goes off smaller -- and sounds it.
@@ -2664,17 +2737,17 @@ private:
 
         // Below this line the death is ours to voice (the two branches above
         // are Maniac blasts, which blowUpManiac voices itself).
-        if (adef && adef->key == "BARGE") m_em->sfx("barge.death", deathPos);
-        else if (adef && adef->key == "BLOODSEEKER") m_em->sfx("bloodseeker.death", deathPos);
+        if (adef && adef->baseKey == "BARGE") m_em->sfx("barge.death", deathPos);
+        else if (adef && adef->baseKey == "BLOODSEEKER") m_em->sfx("bloodseeker.death", deathPos);
 
         if (adef && adef->config["death_style"].get_or<std::string>("standard") == "visceral") {
-            if (adef->key != "BLOODSEEKER") m_em->sfx("enemy.death.visceral", deathPos);
+            if (adef->baseKey != "BLOODSEEKER") m_em->sfx("enemy.death.visceral", deathPos);
             spawnVisceralDeath(i, deathPos, *adef);
             return;
         }
 
         // ---- Standard: the 1.3 blast, and now the hull comes apart in it ----
-        if (!adef || adef->key != "BARGE") m_em->sfx("enemy.death", deathPos);
+        if (!adef || adef->baseKey != "BARGE") m_em->sfx("enemy.death", deathPos);
         if (adef) spawnWreckage(i, *adef, WRECK_STANDARD);
         m_em->spawnExplosion(deathPos, sf::Color::Red, 35, 5.0f);
         m_em->spawnExplosion(deathPos, sf::Color::Yellow, 15, 2.5f);

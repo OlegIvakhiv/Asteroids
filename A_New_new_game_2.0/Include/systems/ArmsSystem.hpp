@@ -2189,7 +2189,9 @@ private:
         if (j >= m_em->enemies.size()) return {};
         sol::optional<sol::table> order = (*m_lua)["archetype_order"];
         if (!order) return {};
-        return (*order)[m_em->enemies[j].archetype + 1].get_or(std::string());
+        const std::string k = (*order)[m_em->enemies[j].archetype + 1].get_or(std::string());
+        // 8.0: RAIDER_VETERAN is a RAIDER for swing_kinds / grab_kinds
+        return (*m_lua)["enemy_archetypes"][k]["base_key"].get_or(k);
     }
 
     /// 7.2: light enough to swing / hold: a ship of one of `kinds`, or a

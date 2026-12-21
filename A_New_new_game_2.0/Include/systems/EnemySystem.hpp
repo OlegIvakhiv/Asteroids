@@ -35,6 +35,7 @@
 #include "core/EntityFactory.hpp"
 #include "core/EnemyArchetypes.hpp"
 #include "utils/LevelGen.hpp"
+#include "utils/EnemyRanks.hpp"
 #include <SFML/System/Clock.hpp>
 #include <cmath>
 #include <algorithm>
@@ -57,6 +58,8 @@ public:
         m_dev = ctx.dev;
         m_zone = ctx.zone;
         m_level = ctx.level;
+        m_ranks.em = m_em; m_ranks.lua = m_lua; m_ranks.reg = m_registry;
+        m_ranks.level = m_level; m_ranks.zone = m_zone;
 
         m_asteroidSpawnClock.restart();
         m_factionClocks.clear();
@@ -144,16 +147,31 @@ public:
      *                 door is for POIs and the dev menu.
      * @return The new entity id, or 0 if the archetype does not exist.
      */
-    uint32_t summon(const std::string& archetypeKey, sf::Vector2f pos, bool dormant = false) {
+    uint32_t summon(const std::string& archetypeKey, sf::Vector2f pos, bool dormant = false, int rank = -1) {
         if (!m_registry) return 0;
-        const uint8_t id = m_registry->idOf(archetypeKey);
+        uint8_t id = m_registry->idOf(archetypeKey);
         if (id == enemyarch::INVALID_ARCHETYPE) {
             std::cerr << "[EnemySystem] summon(\"" << archetypeKey
                 << "\") -- no such archetype.\n";
             return 0;
         }
+        // RANK (8.0): -1 = exactly this key (doctrine, feed, dummies);
+        // 0 = roll it here; 1..3 = that rank of the same unit.
+        syncForced();
+        if (rank == 0) rank = m_ranks.roll(pos);
+        else if (rank > 0 && m_ranks.forced > 0) rank = m_ranks.forced;
+        if (rank > 0) id = m_registry->ranked(id, rank);
         return m_ef->createEnemy(*m_em, pos, *m_lua, m_worldId, *m_registry, id, dormant);
     }
+
+    /// 8.0: ranks for a group of base keys -- see EnemyRanks.hpp. `leadIdx`
+    /// >= 0: that unit leads and everyone matches it.
+    std::vector<int> groupRanks(const std::vector<std::string>& keys, sf::Vector2f pos, int leadIdx = -1) {
+        syncForced();
+        return m_ranks.groupRanks(keys, pos, leadIdx);
+    }
+    int rollRank(sf::Vector2f pos) { syncForced(); return m_ranks.roll(pos); }
+    const enemyrank::Director& ranks() const { return m_ranks; }
 
 private:
 
@@ -426,6 +444,7 @@ private:
                 if (d > 3300.f) continue;
                 s.ids.clear();
                 const uint32_t link = m_em->newLinkGroup();   // a pack wakes, and fights, as one
+                const std::vector<int> rk = groupRanks(s.units, s.pos);   // 8.0
                 for (size_t k = 0; k < s.units.size(); ++k) {
                     sf::Vector2f at = s.pos;
                     float face = (rand() % 360) * 1.f;
@@ -434,7 +453,7 @@ private:
                         const float a = (k + 0.3f) * 6.2831853f / std::max<size_t>(1, s.units.size());
                         at += sf::Vector2f(std::cos(a), std::sin(a)) * (180.f + rand() % 300);
                     }
-                    const uint32_t id = summon(s.units[k], at, true);
+                    const uint32_t id = summon(s.units[k], at, true, rk[k]);
                     if (!id) continue;
                     s.ids.push_back(id);
                     linkTo(id, link);
@@ -481,7 +500,8 @@ private:
         for (size_t i = 0; i < m_em->physics.size(); ++i) {
             BodyUserData* ud = bodyUD(m_em->physics[i].bodyId);
             if (!ud || ud->type != BodyType::Enemy) continue;
-            const uint8_t a = m_em->enemies[i].archetype;
+            // 8.0: counted per UNIT, every rank together (caps are per unit)
+            const uint8_t a = m_registry->baseOf(m_em->enemies[i].archetype);
             if (a < m_liveCount.size()) ++m_liveCount[a];
         }
 
@@ -652,8 +672,12 @@ private:
                     if (grp && grp->size() > 0) {
                         int units = liveUnits, threat = liveThreat, spawned = 0;
                         const uint32_t link = m_em->newLinkGroup();   // a squad fights as one
+                        // 8.0: its strongest unit leads at the group's rank; the rest never outrank it
+                        std::vector<std::string> gk;
+                        for (size_t k = 1; k <= grp->size(); ++k) gk.push_back((*grp)[k].get_or<std::string>(""));
+                        const std::vector<int> gRank = groupRanks(gk, spawnPos);
                         for (size_t k = 1; k <= grp->size(); ++k) {
-                            const uint8_t id = m_registry->idOf((*grp)[k].get_or<std::string>(""));
+                            const uint8_t id = m_registry->baseOf(m_registry->idOf(gk[k - 1]));
                             if (id == enemyarch::INVALID_ARCHETYPE) continue;
                             const auto& a = archetypes[id];
                             // The first one always comes (it replaces the unit
@@ -663,7 +687,8 @@ private:
                             const float ga = k * 2.1f, gr = (k == 1) ? 0.f : 150.f + rand() % 90;
                             sf::Vector2f gp = spawnPos + sf::Vector2f(std::cos(ga), std::sin(ga)) * gr;
                             if (m_level && !m_level->spawnable(gp, 400.f, 120.f)) gp = spawnPos;
-                            linkTo(m_ef->createEnemy(*m_em, gp, *m_lua, m_worldId, *m_registry, id, false), link);
+                            linkTo(m_ef->createEnemy(*m_em, gp, *m_lua, m_worldId, *m_registry,
+                                m_registry->ranked(id, gRank[k - 1]), false), link);
                             ++units; threat += a.threatCost; ++spawned;
                             if (id < m_liveCount.size()) ++m_liveCount[id];
                         }
@@ -678,7 +703,11 @@ private:
             hidden = hideBesideCover(spawnPos);
             if (!hidden) return;   // a sleeper alone in the open is no disguise: skip it
         }
-        const uint32_t newId = m_ef->createEnemy(*m_em, spawnPos, *m_lua, m_worldId, *m_registry, chosen, dormant);
+        // 8.0: the unit's rank; an escort below matches it
+        syncForced();
+        const int rank = m_ranks.roll(spawnPos);
+        const uint32_t newId = m_ef->createEnemy(*m_em, spawnPos, *m_lua, m_worldId, *m_registry,
+            m_registry->ranked(chosen, rank), dormant);
         if (hidden && newId) settleLikeWreck(newId, (rand() % 360) * 1.f);
 
         // ---- Escort: a pack leader arrives with his pack ----
@@ -698,7 +727,7 @@ private:
         ++m_liveCount[chosen];
         for (size_t k = 1; k <= escort->size(); ++k) {
             const std::string key = (*escort)[k].get_or<std::string>("");
-            const uint8_t id = m_registry->idOf(key);
+            const uint8_t id = m_registry->baseOf(m_registry->idOf(key));
             if (id == enemyarch::INVALID_ARCHETYPE) continue;
             const auto& a = archetypes[id];
             if (units >= maxActive || threat + a.threatCost > maxThreat) break;
@@ -706,12 +735,16 @@ private:
             const float ea = (rand() % 360) * 3.14159f / 180.f;
             const float er = 130.f + rand() % 90;
             linkTo(m_ef->createEnemy(*m_em, spawnPos + sf::Vector2f(std::cos(ea), std::sin(ea)) * er,
-                *m_lua, m_worldId, *m_registry, id, false), link);
+                *m_lua, m_worldId, *m_registry, m_registry->ranked(id, rank), false), link);
             ++units; threat += a.threatCost; ++m_liveCount[id];
         }
     }
 
+    /// The dev's "rank every spawn" switch.
+    void syncForced() { m_ranks.forced = (m_dev && m_dev->rankAllSpawns) ? m_dev->spawnRank : 0; }
+
     // ---- Dependencies ----
+    enemyrank::Director m_ranks;   ///< 8.0: who spawns at which rank
     EntityManager* m_em = nullptr;
     EntityFactory* m_ef = nullptr;
     b2WorldId      m_worldId;

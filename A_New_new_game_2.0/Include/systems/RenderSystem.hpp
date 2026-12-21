@@ -449,6 +449,12 @@ public:
                 sf::Color outlineColor(std::min(255, fill.r + 60),
                     std::min(255, fill.g + 50),
                     std::min(255, fill.b + 50), 200);
+                // 8.0: a Veteran's rust edge (`edge_color`). Any telegraph
+                // below still takes the outline over: a tell always wins.
+                if (adef.edgeSet && !(ec.dormant)) {
+                    outlineWidth = 2.0f;
+                    outlineColor = sf::Color(adef.edgeColor.r, adef.edgeColor.g, adef.edgeColor.b, 225);
+                }
 
                 if (ec.telegraphActive && ec.telegraphDuration > 0.f) {
                     const float u = 1.f - (ec.telegraphTimer / ec.telegraphDuration);
@@ -462,6 +468,18 @@ public:
                     const float p = 0.5f + 0.5f * std::sin(m_enemyAnimTime * 30.f);
                     outlineWidth = 2.0f + 3.0f * p;
                     outlineColor = sf::Color(255, 200, 80, 240);
+                }
+                // 8.1 BLADE SPIN: white-hot steel edge -- winding up, then
+                // steady while it grinds (no parry: this is not cyan).
+                if (ec.bladeState == 1) {
+                    const float u = 1.f - ec.bladeTimer / std::max(0.01f, ec.bladeDuration);
+                    const float p = (std::fmod(m_enemyAnimTime * (6.f + 14.f * u), 1.f) < 0.5f) ? 1.f : 0.f;
+                    outlineWidth = 2.0f + 3.0f * u * p;
+                    outlineColor = sf::Color(245, 238, 222, static_cast<uint8_t>(170 + 85 * p));
+                }
+                else if (ec.bladeState == 2) {
+                    outlineWidth = 3.6f;
+                    outlineColor = sf::Color(255, 236, 190, 245);
                 }
 
                 // ---- Bloodseeker RANGE kit: the hull carries the beat too ----
