@@ -562,6 +562,7 @@ zones.OPEN_COMET = extend(OPEN, {
 -- ---- Rakshari scrapyard -------------------------------------------------
 
 zones.YARD_SCRAP = extend(YARD, {
+    rank_bonus = 0.5,   -- 8.0: enemy ranks skew up here (Rakshari ground). Open space and neutral ground: 0
     display   = "Scrapyard",
     sky_group = "YARD",
     -- The most junk, in play and behind it: placed piles drifting slowly,
@@ -592,6 +593,7 @@ zones.YARD_SCRAP = extend(YARD, {
 zones.YARD_SCRAP.props.count = 30
 
 zones.YARD_CEMETERY = extend(YARD, {
+    rank_bonus = 0.5,   -- 8.0: enemy ranks skew up here (Rakshari ground: sleepers among the wrecks). Open space and neutral ground: 0
     display   = "Wreck Cemetery",
     sky_group = "YARD",
     -- Dead ships, hanging still. Some of them are not dead: SLEEPING PACKS lie
@@ -631,6 +633,7 @@ zones.YARD_CEMETERY = extend(YARD, {
 })
 
 zones.YARD_CITADEL = extend(YARD, {
+    rank_bonus = 1.0,   -- 8.0: enemy ranks skew up here (the Citadel: the Rakshari heartland). Open space and neutral ground: 0
     display   = "Citadel Zone",
     sky_group = "YARD",
     -- Little debris, the heaviest director in the game, and squadrons.

@@ -68,6 +68,9 @@ loot = {
         DREADNOUGHT = { chance = 1.0, count = 2, min_tier = 4, faction = "RAKSHARI" },
     },
     carrier = { chance = 0.5, count = 1, min_tier = 2 },
+    -- 8.0: enemy ranks (Recruit / Soldier / Veteran). The source's chance is
+    -- multiplied, and its lowest tier raised by `floor` steps.
+    rank = { chance = { 1.0, 1.25, 1.5 }, floor = { 0, 0, 1 } },
 }
 
 -- Rarity (6.8, sheet: Rarity). Catalogue numbers are written at GREY, the

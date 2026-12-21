@@ -69,6 +69,8 @@ struct DevState {
 
     // ---- World ----
     bool directorOn = true;        ///< faction spawn director
+    int  spawnRank = 0;            ///< 8.0: dev spawns at 0 = the roll, 1 Recruit, 2 Soldier, 3 Veteran
+    bool rankAllSpawns = false;    ///< 8.0: spawnRank forces EVERY spawn (director, POIs, bounty)
     bool asteroidSpawnerOn = true;
 
     // ---- Enemy control ----

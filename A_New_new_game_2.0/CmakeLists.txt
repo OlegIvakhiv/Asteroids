@@ -1,96 +1,123 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.21)
+
+# vcpkg reads vcpkg.json next to this file and installs every library listed
+# there (SFML, Box2D, Lua, sol2) before CMake looks for them. The toolchain is
+# set by CMakePresets.json, so nothing here points at a folder on one machine.
 project(ModularSpaceEngine VERSION 1.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
-# ============================================================================
-# HARDCODED PATHS 
-# ============================================================================
-
-set(SFML_ROOT "C:/Users/Oleg/source/repos/A_New_new_game_2.0/sfml" CACHE PATH "Path to SFML install")
-list(APPEND CMAKE_PREFIX_PATH "${SFML_ROOT}")
-
-set(VCPKG_INSTALLED "${CMAKE_SOURCE_DIR}/vcpkg_installed/x64-windows/x64-windows")
-list(APPEND CMAKE_PREFIX_PATH "${VCPKG_INSTALLED}")
-set(LUA_INCLUDE_DIR "${VCPKG_INSTALLED}/include")
-set(LUA_LIBRARY     "${VCPKG_INSTALLED}/lib/lua.lib")
-
-# ============================================================================
-# SOURCE FILES
-# ============================================================================
-
-add_executable(${PROJECT_NAME}
-    src/game.cpp
-)
-
-target_include_directories(${PROJECT_NAME} PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-)
-
-# ============================================================================
-# SFML 3.0
-# ============================================================================
-
-find_package(SFML 3 REQUIRED COMPONENTS Graphics)
-target_link_libraries(${PROJECT_NAME} PRIVATE SFML::Graphics)
-
-# ============================================================================
-# BOX2D v3
-# ============================================================================
-
-find_package(box2d REQUIRED)
-target_link_libraries(${PROJECT_NAME} PRIVATE box2d::box2d)
-
-# ============================================================================
-# LUA + SOL2
-# ============================================================================
-
-find_package(Lua REQUIRED)
-target_include_directories(${PROJECT_NAME} PRIVATE ${LUA_INCLUDE_DIR})
-target_link_libraries(${PROJECT_NAME} PRIVATE ${LUA_LIBRARIES})
-
-find_path(SOL2_INCLUDE_DIRS "sol/sol.hpp")
-target_include_directories(${PROJECT_NAME} PRIVATE ${SOL2_INCLUDE_DIRS})
-
-# ============================================================================
-# COMPILER FLAGS
-# ============================================================================
-
-if (MSVC)
-    target_compile_options(${PROJECT_NAME} PRIVATE /W3 /O2)
-else()
-    target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra -O2)
+# ----------------------------------------------------------------------------
+# Windows: bake the MSVC runtime into the .exe when the static vcpkg triplet is
+# used (the "windows" presets do). Players then need no Visual C++
+# Redistributable -- the usual reason a game "doesn't start" on another PC.
+# Must be set before add_executable().
+# ----------------------------------------------------------------------------
+if (MSVC AND VCPKG_TARGET_TRIPLET MATCHES "-static$")
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
-# ============================================================================
-# COPY ASSETS & SCRIPTS TO BUILD DIRECTORY
-# ============================================================================
+# ----------------------------------------------------------------------------
+# Dependencies (all from vcpkg)
+# ----------------------------------------------------------------------------
+# vcpkg's plain "x64-windows" triplet builds DLLs; every other triplet used here
+# (x64-windows-static, x64-linux) builds static libraries. SFML must be told.
+if (NOT DEFINED SFML_STATIC_LIBRARIES)
+    if (VCPKG_TARGET_TRIPLET MATCHES "-windows$")
+        set(SFML_STATIC_LIBRARIES OFF)
+    else()
+        set(SFML_STATIC_LIBRARIES ON)
+    endif()
+endif()
 
-add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_SOURCE_DIR}/assets
-        $<TARGET_FILE_DIR:${PROJECT_NAME}>/assets
-    COMMENT "Copying assets..."
+set(SFML_COMPONENTS Graphics Window System Audio)
+if (WIN32)
+    list(APPEND SFML_COMPONENTS Main)   # lets a windowed build keep int main()
+endif()
+
+find_package(SFML 3 CONFIG REQUIRED COMPONENTS ${SFML_COMPONENTS})
+find_package(box2d CONFIG REQUIRED)
+find_package(sol2 CONFIG REQUIRED)
+find_package(Lua REQUIRED)
+
+# ----------------------------------------------------------------------------
+# Game executable
+# ----------------------------------------------------------------------------
+add_executable(${PROJECT_NAME}
+    src/game.cpp
+    src/AppPath.cpp
 )
 
-add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_SOURCE_DIR}/scripts
-        $<TARGET_FILE_DIR:${PROJECT_NAME}>/scripts
-    COMMENT "Copying Lua scripts..."
+# Headers are included both as "core/X.hpp" and as plain "X.hpp", so every
+# folder goes on the include path. Note the capital I: Linux is case-sensitive.
+target_include_directories(${PROJECT_NAME} PRIVATE
+    ${CMAKE_SOURCE_DIR}/Include
+    ${CMAKE_SOURCE_DIR}/Include/core
+    ${CMAKE_SOURCE_DIR}/Include/systems
+    ${CMAKE_SOURCE_DIR}/Include/utils
+    ${LUA_INCLUDE_DIR}
 )
 
-# ============================================================================
-# WINDOWS: copy all runtime DLLs next to the .exe
-# ============================================================================
+target_link_libraries(${PROJECT_NAME} PRIVATE
+    SFML::Graphics
+    SFML::Window
+    SFML::System
+    SFML::Audio
+    box2d::box2d
+    sol2::sol2
+    ${LUA_LIBRARIES}
+)
 
 if (WIN32)
+    target_link_libraries(${PROJECT_NAME} PRIVATE SFML::Main)
+    # Release: no black console window behind the game. Debug keeps the console
+    # so std::cout / Lua errors stay visible.
+    set_target_properties(${PROJECT_NAME} PROPERTIES
+        WIN32_EXECUTABLE $<NOT:$<CONFIG:Debug>>)
+endif()
+
+if (MSVC)
+    target_compile_options(${PROJECT_NAME} PRIVATE /W3 /utf-8 /bigobj)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE _CRT_SECURE_NO_WARNINGS)
+else()
+    target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra)
+endif()
+
+# Debug builds read assets/ and scripts/ straight from the source tree, so an
+# edited .lua file is picked up by F5 hot-reload without rebuilding.
+# Release builds use the copies next to the executable (see AppPath.cpp).
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+    "$<$<CONFIG:Debug>:VH_DEV_DATA_DIR=\"${CMAKE_SOURCE_DIR}\">")
+
+# Visual Studio "Start Debugging" runs from the source tree as well.
+set_target_properties(${PROJECT_NAME} PROPERTIES
+    VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# ----------------------------------------------------------------------------
+# Copy assets & scripts next to the executable after every build
+# ----------------------------------------------------------------------------
+add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_SOURCE_DIR}/assets  $<TARGET_FILE_DIR:${PROJECT_NAME}>/assets
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_SOURCE_DIR}/scripts $<TARGET_FILE_DIR:${PROJECT_NAME}>/scripts
+    COMMENT "Copying assets and Lua scripts..."
+)
+
+# Only for a DLL build (plain x64-windows triplet): put the DLLs next to the .exe.
+if (WIN32 AND NOT SFML_STATIC_LIBRARIES)
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            $<TARGET_RUNTIME_DLLS:${PROJECT_NAME}>
-            $<TARGET_FILE_DIR:${PROJECT_NAME}>
+            $<TARGET_RUNTIME_DLLS:${PROJECT_NAME}> $<TARGET_FILE_DIR:${PROJECT_NAME}>
         COMMAND_EXPAND_LISTS
         COMMENT "Copying runtime DLLs..."
     )
 endif()
+
+# ----------------------------------------------------------------------------
+# `cmake --install` / packaging: one folder with the game, assets and scripts.
+# ----------------------------------------------------------------------------
+install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION .)
+install(DIRECTORY assets scripts DESTINATION .)

@@ -1034,6 +1034,24 @@ struct EnemyComponent {
 
     // ---- Bullet Storm (panic spin-and-spray attack) ----
     bool  stormActive = false;
+    float stormSide = 1.f;            // 8.1: +1 / -1, the way a walking storm circles
+    // ---- 8.1 Blade Spin (Raider Veteran) ----
+    // 0 none, 1 spin-up (the tell), 2 spinning (melee and parry immune, a
+    // share of plasma / ballistic rounds ricochet, contact hurts), 3 recover
+    // (the punish window).
+    uint8_t bladeState = 0;
+    float bladeTimer = 0.f;
+    float bladeDuration = 0.f;
+    float bladeCooldown = -1.f;       // <0 = not rolled yet (first one comes 4-8 s in)
+    float bladeSpin = 0.f;            // deg/s right now
+    // ---- 8.1 Maniac Soldier+: the mine LINE and the RING round you ----
+    // 0 none, 1 windup (landing points marked), 2 throwing, 3 recover.
+    uint8_t throwState = 0;
+    uint8_t throwKind = 0;            // 1 line, 2 ring
+    float throwTimer = 0.f, throwDuration = 0.f;
+    float lineCooldown = -1.f, ringCooldown = -1.f;   // <0 = not rolled yet
+    int   throwN = 0, throwDone = 0;
+    sf::Vector2f throwPts[12];
     float stormTimer = 0.f;             // Spin-and-fire phase
     float stormDuration = 0.f;
     float stormRecoverTimer = 0.f;      // Dizzy afterward, vulnerable, can't shoot
@@ -1087,6 +1105,9 @@ struct EnemyComponent {
     sf::Vector2f ramDir;
     float        ramGlow = 0.f;          // 0..1, drives the wind-up tell
     int          ramChainLeft = 0;       // Extra charges queued after this one.
+    bool         ramLanded = false;      // 8.1: a link of this chain hit -> no Charge finisher
+    float        ramSide = 1.f;          // 8.1: steering ram -- the side its bursts fan to (+1 right)
+    float        ramSideFireT = 0.f;     // 8.1: until the next side burst
     // Zeroed by DamageSystem when a charge
     // connects: a chain that lands stops.
 

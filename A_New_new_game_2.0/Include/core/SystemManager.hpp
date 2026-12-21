@@ -780,8 +780,11 @@ private:
 
         // ---- CODEX: kills from this pass, sightings a few times a second ----
         for (const auto& k : m_entityManager.codexKills) {
-            if (!k.empty() && !m_record.seen(k)) m_entityManager.sfxUi("term.codex.entry");
-            m_record.kill(k);
+            // 8.0: the codex knows the UNIT (any rank); the run record keeps the rank
+            const enemyarch::ArchetypeDef* ka = m_enemyRegistry.byKey(k);
+            const std::string ck = ka ? ka->baseKey : k;
+            if (!ck.empty() && !m_record.seen(ck)) m_entityManager.sfxUi("term.codex.entry");
+            m_record.kill(ck);
             logKill(k);
         }
         m_entityManager.codexKills.clear();
@@ -886,7 +889,7 @@ private:
             if (ud->type == BodyType::Enemy && i < m_entityManager.enemies.size()) {
                 if (m_entityManager.enemies[i].dormant) continue;
                 const auto* a = m_enemyRegistry.byId(m_entityManager.enemies[i].archetype);
-                if (a) catalogue(a->key);
+                if (a) catalogue(a->baseKey);   // 8.0: one codex entry per unit
             }
             else if (ud->type == BodyType::Asteroid && m_entityManager.healths[i].codexKey[0]) {
                 catalogue(m_entityManager.healths[i].codexKey);

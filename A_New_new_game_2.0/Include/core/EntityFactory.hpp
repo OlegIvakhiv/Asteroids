@@ -463,7 +463,16 @@ public:
             sol::optional<sol::table> wreckDamage = config["wreck_damage"];
             isWreck = arch.has_value() || stock.has_value() || wreckDamage.has_value();
 
-            if (arch)       wreckHp = (*arch)["hp"].get_or(250.f);
+            if (arch) {
+                // 8.0: a wreck soaks what the unit's Recruit soaks, whichever
+                // rank's hull it wears (wrecks wear the Soldier's salvage hull).
+                wreckHp = (*arch)["hp"].get_or(250.f);
+                const std::string bk = (*arch)["base_key"].get_or(wreckOf);
+                sol::optional<sol::table> ea = sv["enemy_archetypes"];
+                if (ea && bk != wreckOf)
+                    if (sol::optional<sol::table> ba = (*ea)[bk].get<sol::optional<sol::table>>())
+                        wreckHp = (*ba)["hp"].get_or(wreckHp);
+            }
             else if (stock) wreckHp = stock->stats().hpMax;
 
             std::vector<sf::Vector2f> pts;
@@ -1122,7 +1131,11 @@ public:
         float driftSpin = 0.f;
         if (dormant) {
             sol::state_view sv(lua);
-            const sol::optional<sol::table> wtype = wreckTypeFor(sv, def.key);
+            // 8.0: the wreck type of this rank, else of the unit (wrecks wear
+            // the Soldier hull), so every rank's disguise is wreck-coloured
+            sol::optional<sol::table> wtype = wreckTypeFor(sv, def.key);
+            if (!wtype) wtype = wreckTypeFor(sv, def.baseKey);
+            if (!wtype) wtype = wreckTypeFor(sv, def.baseKey + "_SOLDIER");
             const float unit = config["scale"].get_or(1.0f);
             const wreckdetail::Source src = readWreckSource(
                 wtype ? *wtype : config, sol::optional<sol::table>(config), def.visual, unit);

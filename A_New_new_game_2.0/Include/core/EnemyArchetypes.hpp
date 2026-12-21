@@ -319,6 +319,22 @@ namespace enemyarch {
         std::string display;                  ///< "Raider" -- for HUD / debug
         std::string faction;                  ///< "RAKSHARI"
 
+        /// RANKS (8.0): Recruit 1, Soldier 2, Veteran 3. Every rank is its own
+        /// archetype (RAIDER, RAIDER_SOLDIER, RAIDER_VETERAN) built in Lua, so
+        /// the AI reads a rank's numbers like any unit's. `baseKey` / `baseId`
+        /// name the unit ("RAIDER") on all three; `rankIds` on every rank of a
+        /// unit lists the three (INVALID where a rank is missing).
+        int         rank = 1;
+        std::string baseKey;
+        uint8_t     baseId = INVALID_ARCHETYPE;
+        std::array<uint8_t, 3> rankIds{ INVALID_ARCHETYPE, INVALID_ARCHETYPE, INVALID_ARCHETYPE };
+
+        /// Hull outline colour when nothing else (a telegraph) owns it. The
+        /// Veteran's rust edge (`edge_color` in Lua). Unset = the old
+        /// brightened-fill outline.
+        sf::Color   edgeColor{ 205, 105, 50 };
+        bool        edgeSet = false;
+
         /// The merged stat table. AISystem reads this exactly the way it used
         /// to read the global `enemy_config`, so none of its 1600 lines had to
         /// change signature.
@@ -502,6 +518,18 @@ namespace enemyarch {
                 m_byKey[key] = m_archetypes.back().id;
             }
 
+            // ---- Ranks (8.0): tie every rank of a unit together ----
+            for (auto& a : m_archetypes) {
+                a.baseId = idOf(a.baseKey);
+                if (a.baseId == INVALID_ARCHETYPE) { a.baseId = a.id; a.baseKey = a.key; }
+            }
+            for (const auto& a : m_archetypes) {
+                if (a.rank < 1 || a.rank > 3) continue;
+                ArchetypeDef& b = m_archetypes[a.baseId];
+                b.rankIds[static_cast<size_t>(a.rank - 1)] = a.id;
+            }
+            for (auto& a : m_archetypes) a.rankIds = m_archetypes[a.baseId].rankIds;
+
             loadFactions(lua);
 
             const std::vector<std::string> newOrder = orderSnapshot();
@@ -540,6 +568,35 @@ namespace enemyarch {
         }
 
         bool empty() const { return m_archetypes.empty(); }
+
+        // ---- Ranks (8.0) ----
+        /// The unit's base (Recruit) id, whatever rank `id` is.
+        uint8_t baseOf(uint8_t id) const {
+            const ArchetypeDef* d = byId(id);
+            return d ? d->baseId : id;
+        }
+        /// "RAIDER" for RAIDER, RAIDER_SOLDIER and RAIDER_VETERAN.
+        const std::string& baseKeyOf(uint8_t id) const {
+            static const std::string none;
+            const ArchetypeDef* d = byId(id);
+            return d ? d->baseKey : none;
+        }
+        int rankOf(uint8_t id) const {
+            const ArchetypeDef* d = byId(id);
+            return d ? d->rank : 1;
+        }
+        /// The same unit at `rank` (1..3). A missing rank falls back to the
+        /// nearest lower one, then the base, so a unit with no Veteran pass
+        /// still spawns.
+        uint8_t ranked(uint8_t id, int rank) const {
+            const ArchetypeDef* d = byId(id);
+            if (!d) return id;
+            for (int r = std::clamp(rank, 1, 3); r >= 1; --r) {
+                const uint8_t v = d->rankIds[static_cast<size_t>(r - 1)];
+                if (v != INVALID_ARCHETYPE) return v;
+            }
+            return d->baseId;
+        }
 
     private:
 
@@ -692,6 +749,9 @@ namespace enemyarch {
             d.config = t;
             d.display = t["display"].get_or(key);
             d.faction = t["faction"].get_or<std::string>("RAKSHARI");
+            d.rank = std::clamp(t["unit_rank"].get_or(1), 1, 3);
+            d.baseKey = t["base_key"].get_or(key);
+            if (t["edge_color"].valid()) { d.edgeColor = readColor(t, "edge_color", d.edgeColor); d.edgeSet = true; }
 
             sol::object c = t["color"];
             if (c.valid() && c.is<sol::table>()) {
@@ -846,8 +906,9 @@ namespace enemyarch {
                 f.maxThreat = t["max_threat"].get_or(10);
                 f.active = std::find(activeList.begin(), activeList.end(), f.key) != activeList.end();
 
+                // Only the base units: the director rolls a unit, then its rank.
                 for (const auto& a : m_archetypes)
-                    if (a.faction == f.key) f.units.push_back(a.id);
+                    if (a.faction == f.key && a.baseId == a.id) f.units.push_back(a.id);
 
                 std::cout << "[EnemyRegistry] faction " << f.key
                     << (f.active ? " [ACTIVE]" : " [idle]")

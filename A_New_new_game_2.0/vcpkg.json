@@ -4,7 +4,8 @@
   "dependencies": [
     "sol2",
     "lua",
-    "box2d"
+    "box2d",
+    "sfml"
   ],
   "overrides": [
     {

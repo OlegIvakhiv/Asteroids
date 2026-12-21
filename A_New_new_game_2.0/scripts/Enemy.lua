@@ -718,7 +718,7 @@ enemy_archetypes.RAIDER = derive {
 
     -- ===== SQUAD: fire support =====
     squad_role       = "support",        -- free, never waits
-    squad_min_range  = 360.0,            -- covering fire stands off
+    squad_min_range  = 500.0,            -- covering fire stands off (8.0: was 360, tiny on a 1000 px screen)
     ambush_chance = 0.15,
 
     color = { r = 200, g = 70, b = 55 },
@@ -1394,7 +1394,7 @@ enemy_archetypes.MANIAC = derive {
 
     -- ===== SUICIDE =====
     suicide_enabled      = true,
-    suicide_hp_fraction  = 0.35,
+    suicide_hp_fraction  = 0.50,   -- 8.0: Recruit ignites earlier (was 0.35); Soldier 0.45, Veteran 0.35
     suicide_speed        = 720.0,
     suicide_blast_radius = 270.0,
     suicide_blast_damage = 78.0,
@@ -1727,7 +1727,7 @@ enemy_archetypes.BLOODSEEKER = derive {
     exec_first_delay     = 6.0,    -- s after he spawns before the first try
     exec_check           = 1.0,
     exec_chance          = 0.5,
-    exec_range           = 550.0,
+    exec_range           = 1000.0,   -- 8.0: was 550
     exec_hp_fraction     = 0.30,
     exec_speed           = 950.0,
     exec_turn            = 9.0,
@@ -1750,8 +1750,8 @@ enemy_archetypes.BLOODSEEKER = derive {
     -- feral ram hurts ANY hull it meets on the way. Feral
     -- units move and fire death_chaos_frenzy faster. Red brackets frame the
     -- screen while any are feral; each one carries a red slash mark.
-    death_chaos_radius   = 800.0,
-    death_chaos_time     = 10.0,
+    death_chaos_radius   = 1200.0,   -- 8.0: was 800
+    death_chaos_time     = 12.0,     -- 8.0: was 10
     death_chaos_retarget = 1.0,
     death_chaos_damage   = 1.5,
     death_chaos_frenzy   = 0.25,
@@ -1789,8 +1789,8 @@ enemy_archetypes.BLOODSEEKER = derive {
     -- ===== DISENGAGE (MELEE -> RANGE) =====
     -- Read from duel_range at runtime; set here so overlay() copies them and
     -- DamageSystem (which reads this table) sees the same kick.
-    disengage_min_time      = 1.5,   -- playtest: it ended almost at once
-    disengage_max_time      = 3.0,   -- hard cap: never an invulnerability phase
+    disengage_min_time      = 5.0,   -- 8.0: a full 5 s backpedal (was 1.5-3 s)
+    disengage_max_time      = 5.0,   -- hard cap: never an invulnerability phase
     disengage_speed         = 640.0,
     disengage_weave_hz      = 2.2,
     disengage_exit_fraction = 0.9,   -- of RANGE's preferred_range
@@ -2078,7 +2078,7 @@ enemy_archetypes.DREADNOUGHT = derive {
     boss = {
         bar_name        = "DREADNOUGHT",
         trigger_range   = 1000.0,   -- px from the hull
-        arena_radius    = 800.0,    -- centre to a buoy (the hexagon's corner)
+        arena_radius    = 900.0,    -- 8.0: was 800    -- centre to a buoy (the hexagon's corner)
         view_margin     = 250.0,    -- px of the world kept in frame round the cage (room for the boss bar)
         horn_time       = 2.0,      -- s from the horn to the fight
         buoy_flight     = 0.6,      -- s a buoy takes to its corner
@@ -2087,8 +2087,8 @@ enemy_archetypes.DREADNOUGHT = derive {
         beam_wave       = 14.0,     -- px the beams writhe
         beam_crackle    = 7.0,      -- px of jitter on top
         beam_touch_damage = 0.0,    -- touching the beams: a zap and a shove; damage if > 0
-        armour          = 0.80,
-        breach_time     = 6.0,
+        armour          = 0.50,     -- 8.0: Recruit 50% (was 80%); Soldier 75%, Veteran 85%
+        breach_time     = 10.0,     -- 8.0: was 6
         phase2_at       = 0.50,
         p1_speed        = 0.85,     -- every tell and interval / this: phase 1 is 15% slower
         p2_speed        = 1.0,      -- ...and phase 2 runs at full speed
@@ -2190,7 +2190,7 @@ enemy_archetypes.DREADNOUGHT = derive {
         proton_bounces_p2 = 3,
         proton_bank     = 0.45,     -- chance it is aimed off a wall, not at you
         proton_damage   = 0.45,     -- x your max HP
-        proton_reflect  = 450.0,    -- what a parried one does to HIM, past the armour
+        proton_reflect  = 200.0,    -- 8.0: was 450 (the 3 s stun comes with 8.2)    -- what a parried one does to HIM, past the armour
 
         -- TURBO-DRIVE + RAM (phase 2)
         drift_time      = 3.6,
@@ -2202,8 +2202,8 @@ enemy_archetypes.DREADNOUGHT = derive {
         ram_speed       = 2600.0,
         ram_damage      = 0.50,     -- x your max HP
         ram_knock       = 1600.0,
-        ram_stun        = 6.0,      -- s you are out of it
-        wall_damage     = 300.0,    -- what the cage does to HIM, past the armour
+        ram_stun        = 1.7,      -- 8.0: a normal 1.1 s tumble (was 6 s); the tumble is ram_stun - 0.6
+        wall_damage     = 450.0,    -- 8.0: was 300    -- what the cage does to HIM, past the armour
         wall_stun       = 6.0,
 
         -- DEATH
@@ -2221,6 +2221,236 @@ enemy_archetypes.DREADNOUGHT = derive {
 -- ============================================================================
 
 archetype_order = { "WARDOG", "RAIDER", "BARGE", "BERSERKER", "MANIAC", "BLOODSEEKER", "DREADNOUGHT" }
+
+
+-- ============================================================================
+-- RANKS (stage 8.0) -- Recruit / Soldier / Veteran
+--
+-- Every Rakshari unit exists three times. The base key (RAIDER) is the
+-- RECRUIT: today's numbers, the legacy clean hull. RAIDER_SOLDIER wears the
+-- salvage-pass hull (spikes, weld plates), RAIDER_VETERAN the veteran hull
+-- (cleaver blades, rust re-welds, rust outline). Each is a full table, built
+-- below from the Recruit, so the engine reads a rank's numbers exactly the way
+-- it reads any unit's: no rank lookups scattered through the AI.
+--
+--   unit_rank  1 / 2 / 3      base_key  "RAIDER" on all three
+--
+-- Everything that names a unit by key (escort, summon_key, escort_takes, POI
+-- guards, bounty parties, squads, codex, loot sources) keeps the BASE key;
+-- the engine picks the rank at spawn (EnemyRanks.hpp) and maps back to the
+-- base key wherever a unit is identified.
+--
+-- ORDER: the variants are appended to archetype_order (append only).
+-- Tuning: enemy_ranks below. Sheet: "Void Hunter - Enemy Ranks" (15 Dec).
+-- ============================================================================
+
+dofile("scripts/rakshari_recruits.lua")   -- *_RECRUIT_MODEL (legacy hulls, 324afed)
+dofile("scripts/rakshari_veterans.lua")   -- *_VETERAN_MODEL (Oleg's veteran pass)
+
+enemy_ranks = {
+    names = { "Recruit", "Soldier", "Veteran" },
+
+    -- ---- Rules for every unit (sheet: Rank rules) ----
+    damage = { 1.0, 1.125, 1.25 },      -- every *damage* number, nested boss / range-mode tables too
+    scrap  = { 1.0, 1.25, 1.5625 },     -- scrap_drop, rounded
+    spread = { 1.0, 0.625, 0.25 },      -- aim_spread (75% tighter at Veteran)
+    lead   = { 0.0, 0.375, 0.75 },      -- aim_lead: share of your movement an aimed shot leads
+    hp = {
+        default     = { 1.0, 1.6, 2.56 },       -- Wardog, Raider, Berserker, Maniac
+        BARGE       = { 1.0, 1.25, 1.5625 },
+        BLOODSEEKER = { 1.0, 1.3, 1.69 },
+        DREADNOUGHT = { 1.0, 1.15, 1.3225 },
+    },
+    -- +10% attack speed per rank, only for these (never the Berserker or Maniac).
+    -- Intervals and cooldowns are divided; {min, max} ranges divide both ends.
+    attack_speed       = { 1.0, 1.1, 1.2 },
+    attack_speed_units = { RAIDER = true, BARGE = true, BLOODSEEKER = true },
+    attack_speed_keys  = { "fire_rate", "burst_pause", "bash_cooldown", "ram_cooldown",
+                           "lancer_cooldown", "cone_cooldown", "turret_aimed_cooldown",
+                           "turret_burst_cooldown" },
+    -- The damage numbers that scale (top level, the boss table, the range-mode
+    -- table). Not here on purpose: what a hit does to THEM (wall_damage,
+    -- proton_reflect), kinetic weapons, multipliers (death_chaos_damage,
+    -- thrown_damage_mult), the Lancer's object kill, and the proton laser
+    -- (the same at every rank).
+    damage_keys = { "bullet_damage", "bash_damage", "ram_damage", "rocket_blast_damage",
+                    "rocket_impact_damage", "mine_blast_damage", "suicide_blast_damage",
+                    "shotgun_pellet_damage", "turret_slug_damage", "cone_damage", "lancer_damage", "blade_damage",
+                    "lancer_pierce_damage", "feint_spray_damage",
+                    -- the Dreadnought's boss table
+                    "blast_damage", "bomb_damage", "burst_damage", "drift_damage", "sector_damage",
+                    "spin_damage", "volley_damage" },
+
+    -- ---- Per unit, per rank: the sheet's own numbers ----
+    -- [2] = Soldier, [3] = Veteran. `boss = { ... }` merges into the boss table.
+    -- Values land on the unit AND on its range-mode table if it has that key.
+    units = {
+        WARDOG = {},
+        RAIDER = {
+            [2] = { storm_spin_speed = 988, storm_fire_interval = 0.10,
+                    bullet_dodge_chance = 0.60, bullet_reaction_min = 0.24, chaos_dodge_chance = 0.30 },
+            [3] = { storm_spin_speed = 1216, storm_fire_interval = 0.081, storm_recover_time = 0.0,
+                    bullet_dodge_chance = 0.75, bullet_reaction_min = 0.20, chaos_dodge_chance = 0.20,
+                    -- 8.1: the storm walks (closes to storm_move_range and circles you)
+                    storm_move_speed = 170, storm_move_range = 260,
+                    -- 8.1 BLADE SPIN (sheet: proposed numbers)
+                    blade_enabled = true, blade_spinup = 0.6, blade_time = 2.5, blade_recover = 1.4,
+                    blade_cooldown = 14, blade_speed = 140, blade_spin_speed = 1080,
+                    blade_min_range = 110, blade_max_range = 460, blade_ricochet = 0.25,
+                    blade_damage = 30, blade_knockback = 900, blade_iframes = 0.6, blade_poise = 45 },
+        },
+        BERSERKER = {
+            -- parry_stun: before stun_resist 0.10 -> 1.35 / 1.6 / 1.85 s stunned (8.1)
+            [2] = { bash_cooldown = 0.9, parry_stun = 1.78 },
+            [3] = { bash_cooldown = 0.7, ram_chain_min = 3, parry_stun = 2.06,
+                    ram_finisher = true,     -- always 3 links, then the Charge finisher (8.1)
+                    finisher_windup = 0.22,  -- the brake before the rush
+                    dive_speed = 1350, dive_turn = 2.4, dive_max_time = 0.85, dive_recover = 0.6 },
+        },
+        MANIAC = {
+            -- carpet ~7 / 9 / 11 mines: same dash, tighter gap
+            [2] = { suicide_hp_fraction = 0.45, toss_count = 8,  mine_run_gap = 108, mine_max_active = 10,
+                    -- 8.1: MINE LINE (3-4 armed mines across your path) and the
+                    -- RING round you (8 mines). Proposed numbers.
+                    mine_line_enabled = true, mine_line_min = 3, mine_line_gap = 95, mine_line_lead = 0.6,
+                    mine_line_min_range = 260, mine_line_max_range = 720, mine_line_cooldown = 9,
+                    mine_ring_enabled = true, mine_ring_count = 8, mine_ring_radius = 210,
+                    mine_ring_range = 380, mine_ring_cooldown = 14,
+                    mine_throw_windup = 0.5, mine_throw_recover = 0.45 },
+            [3] = { suicide_hp_fraction = 0.35, toss_count = 10, mine_run_gap = 89,  mine_max_active = 12,
+                    suicide_immortal = true, suicide_hyper = true,     -- 8.1: only a parry stops the dive
+                    mine_line_enabled = true, mine_line_min = 3, mine_line_gap = 95, mine_line_lead = 0.6,
+                    mine_line_min_range = 260, mine_line_max_range = 720, mine_line_cooldown = 9,
+                    mine_ring_enabled = true, mine_ring_count = 10, mine_ring_radius = 210,
+                    mine_ring_range = 380, mine_ring_cooldown = 14,
+                    mine_throw_windup = 0.5, mine_throw_recover = 0.45 },
+        },
+        BARGE = {
+            [2] = { turret_burst_count = 7, shotgun_trigger_range = 360, shotgun_range = 420, summon_max_alive = 5 },
+            [3] = { turret_burst_count = 8, shotgun_trigger_range = 460, shotgun_range = 520, summon_max_alive = 6,
+                    -- 8.1 STEERING RAM: bends 35 deg/s toward you (a ~90 deg turn
+                    -- beats it), fanning 3-round bursts to its marked side
+                    ram_steer_rate = 35, ram_side_interval = 0.32, ram_side_rounds = 3 },
+        },
+        BLOODSEEKER = {
+            [2] = { feint_chance = 0.4, ram_cancel_chance = 0.25, ram_cancel_on_dodge = 0.70,
+                    duel_roll_interval = 4.0, exec_first_delay = 5.0, exec_chance = 0.6 },
+            [3] = { feint_chance = 0.5, ram_cancel_chance = 0.30, ram_cancel_on_dodge = 0.75,
+                    duel_roll_interval = 3.0, exec_first_delay = 4.0, exec_chance = 0.7 },
+        },
+        DREADNOUGHT = {
+            [2] = { boss = { armour = 0.75, bomb_chain = { 2, 3 }, bomb_chain_p2 = { 2, 3 }, bar_name = "DREADNOUGHT SOLDIER" } },
+            [3] = { boss = { armour = 0.85, bomb_chain = { 3, 3 }, bomb_chain_p2 = { 3, 3 }, bar_name = "DREADNOUGHT VETERAN" } },
+        },
+    },
+
+    -- ---- Who spawns at which rank (EnemyRanks.hpp) ----
+    -- A SCORE is summed, then `mix` gives Recruit / Soldier / Veteran weights
+    -- for it (linear between rows; row 1 = score 0, row 2 = score 1...).
+    --   levels cleared          x per_level
+    --   the sub-zone            zones.lua `rank_bonus` (Rakshari ground only;
+    --                           open space and neutral ground add nothing)
+    --   bounty rank             x per_bounty_rank (the bounty's own record)
+    --   gear power              x power_weight, for every rarity step the
+    --                           fitted kit averages above what this depth
+    --                           expects (power_expected per level cleared).
+    --                           A lucky start sees harder enemies sooner.
+    spawn = {
+        mix = {
+            { 85, 15,  0 },   -- score 0: level 1
+            { 45, 45, 10 },   -- score 1: level 2
+            { 15, 50, 35 },   -- score 2: level 3
+            {  0, 50, 50 },   -- score 3: level 4
+            {  0, 30, 70 },   -- score 4+
+        },
+        per_level       = 1.0,
+        per_bounty_rank = 0.08,
+        power_weight    = 0.35,
+        power_expected  = 0.8,   -- average fitted tier (Grey = 0) expected per level cleared
+        max_score       = 4.0,
+    },
+}
+
+do
+    local R = enemy_ranks
+    local RANKED = { "WARDOG", "RAIDER", "BARGE", "BERSERKER", "MANIAC", "BLOODSEEKER", "DREADNOUGHT" }
+    local GEOM = { "hull", "plates", "scars", "hitbox_scale", "edge_color" }
+
+    -- (The engine opens only Lua's base and math libraries: no string.find.)
+    local DMG = {}
+    for _, k in ipairs(R.damage_keys) do DMG[k] = true end
+
+    -- Damage, spread and attack speed on one table (the unit, its boss
+    -- table, its range-mode table).
+    local function scaleTable(t, unit, r, top)
+        for k, v in pairs(t) do
+            if type(v) == "number" and DMG[k] then t[k] = v * R.damage[r]
+            elseif type(v) == "table" and (k == "boss" or k == "duel_range") then scaleTable(v, unit, r, false) end
+        end
+        if type(t.aim_spread) == "number" then t.aim_spread = t.aim_spread * R.spread[r] end
+        if R.attack_speed_units[unit] then
+            local s = R.attack_speed[r]
+            for _, k in ipairs(R.attack_speed_keys) do
+                local v = t[k]
+                if type(v) == "number" and v < 500 then t[k] = v / s   -- 999 = "never": left alone
+                elseif type(v) == "table" then for i, x in ipairs(v) do v[i] = x / s end end
+            end
+        end
+    end
+
+
+    local function wear(t, model)
+        if not model then return end
+        for _, g in ipairs(GEOM) do t[g] = copyValue(model[g]) end
+        if t.scars == nil then t.scars = {} end
+    end
+
+    for _, key in ipairs(RANKED) do
+        local base = enemy_archetypes[key]
+        if base then
+            local soldierLook = {}
+            for _, g in ipairs(GEOM) do soldierLook[g] = copyValue(base[g]) end
+
+            -- RECRUIT: the base itself, on the legacy hull.
+            wear(base, _G[key .. "_RECRUIT_MODEL"])
+            base.unit_rank = 1
+            base.base_key  = key
+            base.aim_lead  = R.lead[1]
+            if base.duel_range then base.duel_range.aim_lead = R.lead[1] end
+
+            for r = 2, 3 do
+                local t = copyValue(base)   -- duel_range included: a deep copy
+                wear(t, r == 2 and soldierLook or _G[key .. "_VETERAN_MODEL"])
+                t.unit_rank = r
+                t.base_key  = key
+                t.display   = (base.display or key) .. " " .. R.names[r]
+
+                local hpk = (R.hp[key] or R.hp.default)[r]
+                t.hp = base.hp * hpk
+                if t.scrap_drop then
+                    t.scrap_drop = { math.floor(base.scrap_drop[1] * R.scrap[r] + 0.5),
+                                     math.floor(base.scrap_drop[2] * R.scrap[r] + 0.5) }
+                end
+                scaleTable(t, key, r, true)
+                t.aim_lead = R.lead[r]
+                if t.duel_range then t.duel_range.aim_lead = R.lead[r] end
+
+                for k, v in pairs((R.units[key] or {})[r] or {}) do
+                    if k == "boss" and type(t.boss) == "table" then
+                        for bk, bv in pairs(v) do t.boss[bk] = copyValue(bv) end
+                    else
+                        t[k] = copyValue(v)
+                        if t.duel_range and t.duel_range[k] ~= nil then t.duel_range[k] = copyValue(v) end
+                    end
+                end
+
+                local vk = key .. (r == 2 and "_SOLDIER" or "_VETERAN")
+                enemy_archetypes[vk] = t
+                archetype_order[#archetype_order + 1] = vk
+            end
+        end
+    end
+end
 
 
 -- ============================================================================
@@ -2293,7 +2523,7 @@ squad_ai = {
     turn_min           = 2.5,
     turn_max           = 4.0,
     turn_rest          = 1.0,
-    stalk_ring         = 380.0,  -- just outside a Berserker's bash/ram reach
+    stalk_ring         = 450.0,  -- just outside a Berserker's bash/ram reach (8.0: was 380)
     stalk_push         = 6.0,
     flank_spacing      = 55.0,   -- deg between neighbours
     flank_max_arc      = 240.0,  -- deg, whole fan

@@ -331,7 +331,7 @@ namespace pilot {
                     if (!e.powered()) continue;            // a wreck posing as one is scenery
                     c.hostile = true;
                     const auto* def = w.registry().byId(e.archetype);
-                    c.key = def ? def->key : std::string();
+                    c.key = def ? def->baseKey : std::string();   // 8.0: any rank
                     c.radius = def ? def->radius : 40.f;
                     c.range = rangeFor(c.key);
                     c.elite = (c.key == "BARGE" || c.key == "BLOODSEEKER");

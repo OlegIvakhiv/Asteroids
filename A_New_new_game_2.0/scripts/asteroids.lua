@@ -332,7 +332,7 @@ asteroid_types = {
     WRECK_RAIDER = {
         codex = "WRECK",   -- CODEX entry (scripts/codex.lua)
         color = { r = 74, g = 60, b = 56 },
-        wreck_of = "RAIDER",
+        wreck_of = "RAIDER_SOLDIER",   -- 8.0: wrecks keep the salvage-pass hull
         wreck_damage = { light = 3, heavy = 4 },
         base_size = 1.26, density = 3.2, score_reward = 60,   -- = the live Raider (r 38) after its +30%
         speed_range = { 5.2, 6.8 },
@@ -345,7 +345,7 @@ asteroid_types = {
     WRECK_BERSERKER = {
         codex = "WRECK",   -- CODEX entry (scripts/codex.lua)
         color = { r = 76, g = 58, b = 54 },
-        wreck_of = "BERSERKER",
+        wreck_of = "BERSERKER_SOLDIER",
         wreck_damage = { light = 3, heavy = 4 },
         base_size = 1.73, density = 4.2, score_reward = 120,
         speed_range = { 4.4, 5.8 },
@@ -358,7 +358,7 @@ asteroid_types = {
     WRECK_MANIAC = {
         codex = "WRECK",   -- CODEX entry (scripts/codex.lua)
         color = { r = 80, g = 64, b = 50 },
-        wreck_of = "MANIAC",
+        wreck_of = "MANIAC_SOLDIER",
         wreck_damage = { light = 3, heavy = 4 },
         base_size = 1.32, density = 4.2, score_reward = 110,
         speed_range = { 4.6, 6.0 },
@@ -371,7 +371,7 @@ asteroid_types = {
     WRECK_BARGE = {
         codex = "WRECK",   -- CODEX entry (scripts/codex.lua)
         color = { r = 78, g = 62, b = 56 },
-        wreck_of = "BARGE",
+        wreck_of = "BARGE_SOLDIER",
         wreck_damage = { light = 3, heavy = 4 },
         base_size = 3.00, density = 7.0, score_reward = 340,   -- = the live Barge (r ~90) after its +35%
         speed_range = { 3.2, 4.2 },

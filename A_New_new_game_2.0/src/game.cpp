@@ -15,8 +15,14 @@
 #include <sol/sol.hpp>
 #include <iostream>
 #include <algorithm>
+#include "utils/AppPath.hpp"       
+
+
 
 int main() {
+   
+    app::enterDataDir();    
+
     // =========================================================================
     // LUA SCRIPTING INITIALIZATION
     // =========================================================================

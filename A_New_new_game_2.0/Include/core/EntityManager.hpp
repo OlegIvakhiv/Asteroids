@@ -391,6 +391,7 @@ public:
         int   minTier = 0;             ///< 0..4
         std::string faction;           ///< "RAKSHARI": may drop that faction's gear
         bool  carrier = false;         ///< a POI loot carrier: rolls loot.carrier too
+        int   rank = 1;                ///< 8.0: the enemy's rank (loot.rank: more and better gear)
     };
     std::vector<LootRequest> lootRequests;
 

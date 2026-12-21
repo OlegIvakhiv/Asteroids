@@ -1,0 +1,122 @@
+# Builds the game for Windows and Linux on GitHub's machines.
+#
+#  - Every push / pull request: builds both, and the zips appear under
+#    Actions -> (the run) -> Artifacts. Handy to check that nothing broke.
+#  - Pushing a tag that starts with "v" (e.g. `git tag v0.9.0 && git push --tags`):
+#    also creates a GitHub Release with both downloads attached. That is the
+#    link players get -- no compiler, no vcpkg, no Visual C++ Redistributable.
+
+name: Build
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed only to publish Releases on tags
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-2022
+            preset: windows
+            build_preset: windows-release
+            package: VoidHunter-windows-x64
+          - name: Linux x64
+            # Oldest supported Ubuntu runner = oldest glibc = runs on the most
+            # distros. If GitHub retires it, switch to ubuntu-24.04.
+            os: ubuntu-22.04
+            preset: linux
+            build_preset: linux-release
+            package: VoidHunter-linux-x64
+
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
+      VCPKG_DISABLE_METRICS: "1"
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux system packages (window, input, OpenGL)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config \
+            libx11-dev libxrandr-dev libxcursor-dev libxi-dev libudev-dev \
+            libgl1-mesa-dev autoconf autoconf-archive automake libtool libltdl-dev
+
+      - name: Get vcpkg
+        run: |
+          git clone https://github.com/microsoft/vcpkg "$VCPKG_ROOT"
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+
+      - name: Bootstrap vcpkg (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: '& "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics'
+
+      - name: Bootstrap vcpkg (Linux)
+        if: runner.os == 'Linux'
+        run: '"$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics'
+
+      # Built libraries are cached, so only the first run (or a vcpkg.json
+      # change) spends ~10-20 min compiling SFML, Box2D and Lua.
+      - name: Cache vcpkg packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-${{ matrix.preset }}-${{ hashFiles('game/vcpkg.json') }}
+          restore-keys: vcpkg-${{ matrix.preset }}-
+
+      - name: Configure
+        working-directory: game
+        run: cmake --preset ${{ matrix.preset }}
+
+      - name: Build
+        working-directory: game
+        run: cmake --build --preset ${{ matrix.build_preset }}
+
+      - name: Package
+        working-directory: game
+        run: |
+          cmake --install out/build/${{ matrix.preset }} --config Release \
+                --prefix "${{ runner.temp }}/${{ matrix.package }}"
+          cp ../README.md "${{ runner.temp }}/${{ matrix.package }}/" || true
+          cp ../LICENSE*  "${{ runner.temp }}/${{ matrix.package }}/" 2>/dev/null || true
+
+      - name: Zip (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: Compress-Archive -Path "${{ matrix.package }}" -DestinationPath "${{ github.workspace }}/${{ matrix.package }}.zip"
+
+      - name: Tar (Linux)   # tar keeps the executable bit, zip often loses it
+        if: runner.os == 'Linux'
+        working-directory: ${{ runner.temp }}
+        run: tar -czf "${{ github.workspace }}/${{ matrix.package }}.tar.gz" "${{ matrix.package }}"
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.package }}
+          path: ${{ matrix.package }}.*
+
+      - name: Attach to GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.package }}.*
